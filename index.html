@@ -40,6 +40,8 @@ main{flex:1;display:flex;min-height:0;position:relative}
 #panel .top{padding:8px 10px;border-bottom:1px solid var(--line);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 #panel .top select{font:inherit;font-size:13px;padding:4px;border-radius:6px;border:1px solid var(--line)}
 #count{font-size:13px;color:#566}
+.minele{font-size:13px;color:#566;display:flex;align-items:center;gap:4px;width:100%}
+.minele input{width:90px;font:inherit;font-size:13px;padding:3px 5px;border:1px solid var(--line);border-radius:6px}
 #list{overflow:auto;flex:1}
 #list .it{padding:9px 12px;border-bottom:1px solid #eef1ee;cursor:pointer;display:flex;gap:8px;align-items:center}
 #list .it:hover{background:#eef7f0}
@@ -119,6 +121,7 @@ td,th{border-bottom:1px solid #eee;padding:5px 6px;text-align:left}
   <aside id="panel">
     <div class="top">
       <span id="count">0</span>
+      <label class="minele" title="N'affiche que les points dont l'altitude est au moins égale à cette valeur">Alt. min <input id="minEle" type="number" min="0" step="100" placeholder="0" inputmode="numeric"> m</label>
       <select id="sort" title="Tri">
         <option value="desc">Altitude ↓</option>
         <option value="asc">Altitude ↑</option>
@@ -306,7 +309,10 @@ function iconFor(p) {
   return L.divIcon({ className: "", iconSize: [22, 22], iconAnchor: [11, 22], popupAnchor: [0, -22],
     html: '<div class="pin" style="background:' + colorOf(p.id) + '"><span>' + sym + '</span></div>' });
 }
+function minEleValue() { const v = parseFloat($("#minEle").value); return isFinite(v) && v > 0 ? v : 0; }
 function passFilter(id) {
+  const min = minEleValue();
+  if (min > 0) { const p = peaks.get(id) || state.peaks[id]; if (!p || p.ele == null || p.ele < min) return false; }
   const f = $("#filter").value;
   return f === "all" || (f === "done" && isDone(id)) || (f === "todo" && !isDone(id)) || (f === "prio" && isPrio(id));
 }
@@ -557,6 +563,8 @@ function renderList() {
 function refreshAll() { restyleMarkers(); renderList(); updateBadge(); }
 $("#filter").addEventListener("change", refreshAll);
 $("#sort").addEventListener("change", renderList);
+try { const v = localStorage.getItem("mhwMinEle"); if (v) $("#minEle").value = v; } catch {}
+$("#minEle").addEventListener("input", debounce(() => { try { localStorage.setItem("mhwMinEle", $("#minEle").value); } catch {} refreshAll(); }, 200));
 $("#listToggle").addEventListener("click", () => $("#panel").classList.toggle("open"));
 
 /* ========================= Recherche ========================= */
