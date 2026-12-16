@@ -298,7 +298,7 @@ function backupLocal(reason) {
     const k = "randoBackup-" + new Date().toISOString().replace(/[:.]/g, "-") + "-" + reason;
     localStorage.setItem(k, JSON.stringify(state));
     const all = Object.keys(localStorage).filter(x => x.startsWith("randoBackup-")).sort();
-    while (all.length > 3) localStorage.removeItem(all.shift());
+    while (all.length > 8) localStorage.removeItem(all.shift());
   } catch { /* quota : on continue, l'utilisateur a été prévenu par la confirmation */ }
 }
 function mutate() {
@@ -591,7 +591,8 @@ const idbReady = new Promise(res => {
       if (!have.includes("peaks")) d.createObjectStore("peaks", { keyPath: "id" });
       if (!have.includes("cells")) d.createObjectStore("cells", { keyPath: "key" });
       if (!have.includes("photos")) d.createObjectStore("photos", { keyPath: "id" }); };
-    r.onsuccess = () => { idb = r.result; res(); }; r.onerror = () => res();
+    r.onsuccess = () => { idb = r.result; idb.onversionchange = () => { idb.close(); toast("L'appli a été mise à jour dans un autre onglet : recharge cette page.", 8000); }; res(); }; r.onerror = () => res();
+    r.onblocked = () => toast("⚠ Ferme les autres onglets de My Hiking World puis recharge, pour terminer la mise à jour.", 10000);
   } catch { res(); }
 });
 const idbAll = store => new Promise(res => { if (!idb) return res([]); try { const q = idb.transaction(store).objectStore(store).getAll(); q.onsuccess = () => res(q.result); q.onerror = () => res([]); } catch { res([]); } });
@@ -1043,11 +1044,33 @@ $("#bData").addEventListener("click", () => {
     el("p", {}, "Tes données sont enregistrées sur cet appareil" + (sb ? " et synchronisées si tu es connecté." : ".")),
     el("p", {}, el("button", { class: "btn", onclick: exportJSON }, "Exporter (JSON, sauvegarde complète)")),
     el("p", {}, el("button", { class: "btn sec", onclick: () => $("#importFile").click() }, "Importer un fichier JSON")),
+    el("p", {}, el("button", { class: "btn sec", onclick: () => { document.querySelectorAll(".modal").forEach(x => x.remove()); openBackups(); } }, "Restaurer une sauvegarde automatique")),
     el("p", {}, el("button", { class: "btn sec", onclick: exportCSV }, "Exporter en CSV (Excel)"), " ", el("button", { class: "btn sec", onclick: exportGeo }, "Exporter en GeoJSON")));
   m.id = "dataModal";
 });
 const stamp = () => new Date().toISOString().slice(0, 10);
 async function exportJSON() { toast("Préparation de l'export (photos comprises)…"); const data = await stateWithPhotos(); download("my-hiking-world-" + stamp() + ".json", JSON.stringify({ app: "MyHikingWorld", version: 3, exportedAt: new Date().toISOString(), data }), "application/json"); }
+function openBackups() {
+  const keys = Object.keys(localStorage).filter(x => x.startsWith("randoBackup-")).sort().reverse();
+  const list = el("div", {});
+  const count = st => { const pk = Object.values(st.peaks || {}); return Object.keys(st.tracks || {}).length + " sortie(s), " + pk.reduce((n, r) => n + (r.visits || []).length, 0) + " visite(s)"; };
+  for (const k of keys) {
+    let st = null; try { st = normalizeAny(JSON.parse(localStorage.getItem(k))); } catch {}
+    if (!st) continue;
+    const m = k.match(/randoBackup-(\d{4})-(\d\d)-(\d\d)T(\d\d)-(\d\d)/);
+    const when = m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5])).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) : k;
+    const why = k.replace(/^randoBackup-[^Z]*Z-?/, "").replace(/-/g, " ");
+    list.append(el("div", { class: "visit" }, el("b", {}, when), " · " + count(st) + (why ? " · " + why : ""), " ",
+      el("button", { class: "btn small", type: "button", onclick: () => {
+        if (!confirm("Remplacer les données actuelles (" + count(state) + ") par cette sauvegarde (" + count(st) + ") ? Les données actuelles sont d'abord sauvegardées.")) return;
+        backupLocal("avant-restauration"); state = st; state.updatedAt = new Date().toISOString(); meta.dirty = true;
+        syncMarkersFromState(); persist(); refreshAll(); scheduleSync(); document.querySelectorAll(".modal").forEach(x => x.remove()); toast("Sauvegarde restaurée ✔");
+      } }, "Restaurer")));
+  }
+  modal("Sauvegardes automatiques", el("div", { class: "pp" },
+    el("p", { class: "meta" }, "L'appli garde sur cet appareil une copie avant chaque fusion, import ou remplacement. Actuellement : " + count(state) + "."),
+    keys.length ? list : el("p", {}, "Aucune sauvegarde automatique sur cet appareil.")));
+}
 function exportCSV() {
   const q = s => '"' + String(s ?? "").replace(/"/g, '""') + '"';
   const rows = [["id", "nom", "type", "altitude", "lat", "lon", "prioritaire", "date", "note", "commentaire", "lien", "nb_photos"]];
@@ -1149,14 +1172,10 @@ async function syncNow(interactive) {
       } else if (isEmptyState(state)) { adoptState(cloudState); meta.lastSyncedAt = cloud.updated_at; meta.dirty = false; persist(); syncMsg = ""; toast("Données chargées depuis le cloud ✔"); }
       else if (!meta.dirty && meta.lastSyncedAt) { adoptState(cloudState); meta.lastSyncedAt = cloud.updated_at; persist(); syncMsg = ""; toast("Données mises à jour depuis le cloud ✔"); }
       else {
-        const choice = await askConflict(cloud.updated_at);
-        if (!choice) { syncMsg = "☁ en attente"; }
-        else {
-          if (choice === "cloud") { adoptState(cloudState); meta.lastSyncedAt = cloud.updated_at; meta.dirty = false; persist(); }
-          else if (choice === "merge") { backupLocal("avant-fusion"); state = mergeStates(state, cloudState); syncMarkersFromState(); persist(); await pushCloud(); refreshAll(); }
-          else { backupLocal("avant-ecrasement-cloud"); await pushCloud(); }
-          syncMsg = ""; toast("Synchronisation terminée ✔");
-        }
+        // Les deux côtés ont changé : on fusionne toujours (union), rien n'est jamais écrasé.
+        backupLocal("avant-fusion");
+        state = mergeStates(state, cloudState); syncMarkersFromState(); persist(); await pushCloud(); refreshAll();
+        syncMsg = ""; toast("Données de cet appareil et du cloud fusionnées ✔");
       }
     }
   } catch (e) {
