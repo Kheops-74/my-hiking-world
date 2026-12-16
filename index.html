@@ -252,7 +252,7 @@ function normalizeAny(raw) {
   let map = raw.peaks && typeof raw.peaks === "object" ? raw.peaks : raw;
   const out = { version: 3, updatedAt: raw.updatedAt || null, peaks: {}, tracks: {} };
   if (raw.peaks && raw.tracks && typeof raw.tracks === "object") for (const [tid, t] of Object.entries(raw.tracks)) {
-    if (t && Array.isArray(t.pts) && t.pts.length > 1) out.tracks[tid] = { id: String(tid), name: String(t.name || ""), date: String(t.date || ""), link: String(t.link || ""), pts: t.pts, photos: Array.isArray(t.photos) ? t.photos.filter(x => typeof x === "string") : [], stats: t.stats && typeof t.stats === "object" ? t.stats : null };
+    if (t && Array.isArray(t.pts) && t.pts.length > 1) out.tracks[tid] = { id: String(tid), name: String(t.name || ""), date: String(t.date || ""), link: String(t.link || ""), pts: t.pts, photos: Array.isArray(t.photos) ? t.photos.filter(x => typeof x === "string") : [], with: Array.isArray(t.with) ? t.with.map(String).filter(Boolean) : [], stats: t.stats && typeof t.stats === "object" ? t.stats : null };
   }
   const entries = Array.isArray(map) ? map.map(p => [p && p.id, p]) : Object.entries(map);
   for (const [k, p] of entries) {
@@ -456,7 +456,10 @@ function openTrackSheet(tid) {
   const comment = visits.map(x => x.v.comment).find(c => c);
   const m = modal(t.name || "Sortie", el("div", { class: "pp" },
     el("div", { class: "meta" }, (t.date ? new Date(t.date + "T12:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : "")),
+    (t.with && t.with.length) ? el("p", {}, "👥 avec " + t.with.join(", ")) : "",
     grid, comment ? el("p", {}, comment) : "",
+    (() => { const w = withInput(t.with); return el("details", {}, el("summary", { style: "cursor:pointer;color:#566;font-size:13px" }, "Modifier « avec qui »"),
+      w.inp, w.dl, el("button", { class: "btn small", type: "button", style: "margin-top:6px", onclick: () => { t.with = parseWith(w.inp.value); mutate(); m.remove(); openTrackSheet(tid); toast("Enregistré ✔"); } }, "Enregistrer")); })(),
     visits.length ? el("b", {}, "Sommets, cols et refuges de la sortie") : el("div", { class: "meta" }, "Aucun sommet lié à cette sortie."), peaksEl,
     el("hr"), el("b", {}, "Photos de la rando"), ph, el("label", {}, "Ajouter des photos de la rando"), addIn,
     t.link && safeUrl(t.link) ? el("p", {}, el("a", { href: safeUrl(t.link), target: "_blank", rel: "noopener noreferrer" }, "🔗 Activité Strava")) : "",
@@ -1172,19 +1175,44 @@ function setTab(t) {
   $("#panel .top").hidden = t !== "peaks"; $("#list").hidden = t !== "peaks"; $("#tracksList").hidden = t !== "tracks";
   renderTracksList();
 }
+/* « Avec qui » : noms libres, séparés par des virgules, avec suggestion des noms déjà saisis. */
+const parseWith = txt => [...new Set(String(txt || "").split(/[,;]/).map(x => x.trim()).filter(Boolean))];
+const knownPeople = () => [...new Set(Object.values(state.tracks || {}).flatMap(t => t.with || []))].sort((a, b) => a.localeCompare(b, "fr"));
+function withInput(initial) {
+  const dl = el("datalist", { id: "dl-" + uid() }); for (const n of knownPeople()) dl.append(el("option", { value: n }));
+  const inp = el("input", { type: "text", placeholder: "Ex. : Julie, Marc (séparés par des virgules)", value: (initial || []).join(", ") });
+  inp.setAttribute("list", dl.id);
+  // suggestion sur le dernier nom tapé
+  inp.addEventListener("input", () => {
+    const parts = inp.value.split(","); const last = parts.pop().trim().toLowerCase(); const before = parts.map(x => x.trim()).filter(Boolean);
+    dl.textContent = ""; for (const n of knownPeople()) if (!before.includes(n) && (!last || n.toLowerCase().startsWith(last))) dl.append(el("option", { value: [...before, n].join(", ") }));
+  });
+  return { inp, dl };
+}
+let tracksWho = "";
 function renderTracksList() {
   const box = $("#tracksList"); if (!box || panelTab !== "tracks") return;
   const arr = Object.values(state.tracks || {}).sort((a, b) => ((b.stats && b.stats.start) || b.date || "").localeCompare((a.stats && a.stats.start) || a.date || ""));
   box.textContent = "";
   if (!arr.length) { box.append(el("div", { class: "empty" }, "Aucune sortie pour l'instant. Utilise « Importer GPX » pour en ajouter.")); return; }
-  box.append(el("div", { class: "empty", style: "padding:8px 12px" }, arr.length + " sortie" + (arr.length > 1 ? "s" : "") + " · la plus récente en premier"));
-  for (const t of arr) {
+  const people = knownPeople();
+  if (tracksWho && !people.includes(tracksWho)) tracksWho = "";
+  const shown = tracksWho ? arr.filter(t => (t.with || []).includes(tracksWho)) : arr;
+  if (people.length) {
+    const sel = el("select", { style: "width:calc(100% - 24px);margin:8px 12px 0;font:inherit;font-size:13px;padding:4px" }, el("option", { value: "" }, "Avec tout le monde"),
+      people.map(n => el("option", { value: n }, "Avec " + n + " (" + arr.filter(t => (t.with || []).includes(n)).length + ")")));
+    sel.value = tracksWho; sel.addEventListener("change", () => { tracksWho = sel.value; renderTracksList(); });
+    box.append(sel);
+  }
+  box.append(el("div", { class: "empty", style: "padding:8px 12px" }, shown.length + " sortie" + (shown.length > 1 ? "s" : "") + " · la plus récente en premier"));
+  for (const t of shown) {
     const st = t.stats || {}; let dist = st.dist;
     if (dist == null) { dist = 0; for (let i = 1; i < t.pts.length; i++) dist += distM(t.pts[i - 1][0], t.pts[i - 1][1], t.pts[i][0], t.pts[i][1]); }
     const d = t.date ? new Date(t.date + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" }) : "date inconnue";
     box.append(el("div", { class: "it", onclick: () => { $("#panel").classList.remove("open"); showTrack(t.id); openTrackSheet(t.id); } },
       el("div", { class: "l1" }, el("span", { class: "nm" }, t.name || "Sortie"), el("span", { class: "al" }, d)),
-      el("div", { class: "al" }, (dist / 1000).toFixed(1) + " km" + (st.up != null ? " · +" + st.up + " m" : "") + (st.dur ? " · " + fmtDur(st.dur) : ""))));
+      el("div", { class: "al" }, (dist / 1000).toFixed(1) + " km" + (st.up != null ? " · +" + st.up + " m" : "") + (st.dur ? " · " + fmtDur(st.dur) : "")),
+      (t.with && t.with.length) ? el("div", { class: "al" }, "avec " + t.with.join(", ")) : ""));
   }
 }
 $("#tabPeaks").addEventListener("click", () => setTab("peaks"));
@@ -1260,6 +1288,7 @@ function openGpxImport(g) {
   const note = el("input", { type: "text", value: g.name, placeholder: "Commentaire" });
   const list = el("div", {});
   const rows = [];
+  const who = withInput([]);
   const rando = { photos: [], input: el("input", { type: "file", accept: "image/*", multiple: true }), thumbs: el("div", {}) };
   rando.input.addEventListener("change", async () => {
     for (const f of rando.input.files) { try { const d = await compressImage(f); rando.photos.push(d); rando.thumbs.append(el("img", { src: d, style: "height:44px;width:44px;object-fit:cover;border-radius:5px;margin:3px 3px 0 0" })); } catch { toast("Photo illisible : " + f.name); } }
@@ -1282,7 +1311,7 @@ function openGpxImport(g) {
   const m = modal("Importer une rando", el("div", { class: "pp" },
     el("p", {}, (g.name || "Tracé") + " — " + g.pts.length + " points" + (g.date ? ", le " + g.date : "")),
     el("div", { class: "row" }, el("div", {}, el("label", {}, "Date"), date), el("div", {}, el("label", {}, "Distance max au tracé (m)"), radius)),
-    el("label", {}, "Lien Strava"), link, el("label", {}, "Commentaire"), note,
+    el("label", {}, "Lien Strava"), link, el("label", {}, "Avec qui"), who.inp, who.dl, el("label", {}, "Commentaire"), note,
     el("label", {}, "Photos de la rando (facultatif)"), rando.input, rando.thumbs,
     el("hr"), el("b", {}, "Sommets, cols et refuges près du tracé (coche ceux que tu as faits)"), list,
     el("div", { class: "actions" },
@@ -1296,7 +1325,7 @@ function openGpxImport(g) {
     if (needPeaks && !sel.length) { toast("Coche au moins un sommet, ou clique « Valider le tracé »."); return; }
     const tid = uid();
     state.tracks = state.tracks || {};
-    state.tracks[tid] = { id: tid, name: g.name || note.value.trim() || "Sortie", date: date.value, link: link.value.trim(), pts: simplifyTrack(g.pts), photos: rando.photos, stats: g.stats };
+    state.tracks[tid] = { id: tid, name: g.name || note.value.trim() || "Sortie", date: date.value, link: link.value.trim(), pts: simplifyTrack(g.pts), photos: rando.photos, with: parseWith(who.inp.value), stats: g.stats };
     const made = [];
     for (const r of sel) { const v = normVisit({ date: date.value, comment: note.value.trim(), link: link.value.trim(), track: tid }); ensureRec(r.p).visits.push(v); if (isRealPeak(r.p)) made.push({ p: r.p, v }); }
     if (gpxLayer) { map.removeLayer(gpxLayer); gpxLayer = null; }
