@@ -1,8 +1,8 @@
 /* Réglages de la synchronisation My Hiking World.
-   Remplis les deux lignes ci-dessous avec les valeurs de ton projet Supabase
-   (Project Settings > API : "Project URL" et la clé "publishable" / "anon").
-   NE JAMAIS mettre ici la clé "secret" ou "service_role". */
+   L'adresse et la clé "publishable" sont PUBLIQUES par conception : la sécurité repose sur les règles
+   d'accès (RLS) de la base, chaque utilisateur ne voit que ses propres données.
+   NE JAMAIS mettre ici une clé "secret" ou "service_role". */
 window.RANDO_CONFIG = {
-  SUPABASE_URL: "",   // exemple : "https://abcdefghijk.supabase.co"
-  SUPABASE_KEY: ""    // exemple : "sb_publishable_xxxxxxxxxxxxxxxx"
+  SUPABASE_URL: "https://bmonycaepioiduxgqsad.supabase.co",
+  SUPABASE_KEY: "sb_publishable_7D5HjlDo_3cZ10bMgrNMTA_g77spc-I"
 };

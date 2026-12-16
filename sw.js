@@ -1,6 +1,6 @@
 /* Service worker : garde l'application elle-même disponible hors ligne.
    Les données (carte, Overpass, Supabase) ne sont jamais mises en cache ici. */
-const CACHE = "mhw-v8";
+const CACHE = "mhw-v9";
 const SHELL = ["./", "index.html", "config.js", "manifest.json", "logo-192.png", "logo-512.png", "logo-maskable-512.png", "apple-touch-icon.png",
   "leaflet.js", "leaflet.css", "leaflet.markercluster.js", "MarkerCluster.css", "MarkerCluster.Default.css", "supabase.js",
   "layers.png", "layers-2x.png", "marker-icon.png", "marker-icon-2x.png", "marker-shadow.png"];
