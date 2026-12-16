@@ -1182,7 +1182,7 @@ function openGpxImport(g) {
   const render = () => {
     list.textContent = ""; rows.length = 0;
     const found = nearTrack(g.pts, +radius.value || 150);
-    if (!found.length) list.append(el("p", { class: "meta" }, "Aucun sommet à moins de " + (+radius.value || 300) + " m du tracé. Augmente la distance, ou zoome sur la zone pour charger les sommets, puis clique « Rechercher »."));
+    if (!found.length) list.append(el("p", { class: "meta" }, "Aucun sommet à moins de " + (+radius.value || 150) + " m du tracé. Augmente la distance, ou zoome sur la zone pour charger les sommets, puis clique « Rechercher »."));
     for (const f of found) {
       const cb = el("input", { type: "checkbox" }); cb.checked = f.d <= 150;
       rows.push({ cb, p: f.p });
@@ -1190,7 +1190,7 @@ function openGpxImport(g) {
         (f.p.type === "pass" ? "⇄ " : f.p.type === "hut" ? "⌂ " : "") + (f.p.name || "(sans nom)") + (f.p.ele != null ? " · " + f.p.ele + " m" : "") + " · à " + f.d + " m du tracé"));
     }
   };
-  const radius = el("input", { type: "number", value: 300, min: 20, step: 50 });
+  const radius = el("input", { type: "number", value: 150, min: 20, step: 50 });
   radius.addEventListener("change", render);
   render();
   const m = modal("Importer une rando", el("div", { class: "pp" },
