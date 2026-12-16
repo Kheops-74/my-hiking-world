@@ -240,6 +240,7 @@ function normPeak(k, p) {
     id, name: p.name ? String(p.name) : "", ele: parseEle(p.ele ?? p.alt ?? p.altitude),
     type: p.type || "peak", lat: isFinite(lat) ? lat : null, lon: isFinite(lon) ? lon : null,
     sac: p.sac || p.sac_scale || null,
+    asPeak: p.asPeak === true ? true : p.asPeak === false ? false : undefined,
     country: p.country ? String(p.country) : "", region: p.region ? String(p.region) : "",
     priority: !!(p.priority ?? p.prio ?? p.star ?? p.favorite), visits
   };
@@ -316,7 +317,7 @@ function ensureRec(base) {
 }
 function cleanupRec(id) {
   const r = state.peaks[id];
-  if (r && !r.priority && !r.visits.length) delete state.peaks[id];
+  if (r && !r.priority && !r.asPeak && !r.visits.length) delete state.peaks[id];
 }
 
 /* ========================= Carte ========================= */
@@ -680,6 +681,8 @@ function buildPopup(id) {
     el("div", { class: "meta" }, (TYPE_LABEL[p.type] || "Point") + " · " + (p.ele != null ? p.ele + " m" : "altitude inconnue") + " · difficulté : " + sac));
   const prio = el("input", { type: "checkbox", id: "pp-prio" }); prio.checked = !!(r && r.priority);
   root.append(el("label", {}, prio, " ★ Sommet prioritaire"));
+  const asp = el("input", { type: "checkbox", id: "pp-aspeak" }); asp.checked = !!(r && r.asPeak);
+  if (!baseIsPeak(p)) root.append(el("label", { title: "Pour les cols / refuges que tu considères comme des sommets : ils seront comptés dans les stats et proposés à la notation" }, asp, " Compter comme sommet"));
   // historique
   root.append(el("hr"), el("b", {}, "Visites (" + (r ? r.visits.length : 0) + ")"));
   const sorted = r ? [...r.visits].sort((a, b) => (b.date || "").localeCompare(a.date || "")) : [];
@@ -725,6 +728,7 @@ function buildPopup(id) {
     if (wantsVisit && !date.value) { toast("Indique la date de la visite."); return; }
     const rec = ensureRec(p);
     rec.priority = prio.checked;
+    if (!baseIsPeak(p)) rec.asPeak = asp.checked;
     if (wantsVisit) rec.visits.push(normVisit({ date: date.value, rating: rating.value, comment: comment.value.trim(), link: link.value.trim(), photos: staged }));
     cleanupRec(id); mutate(); setTimeout(() => rePopup(id), 0); toast("Enregistré ✔");
   } }, "Sauvegarder");
@@ -976,7 +980,7 @@ function mergeStates(a, b) { // union : jamais de perte (priorité = OU, visites
   for (const src of [a, b]) for (const [id, p] of Object.entries(src.peaks)) {
     const o = out.peaks[id];
     if (!o) { out.peaks[id] = JSON.parse(JSON.stringify(p)); continue; }
-    o.priority = o.priority || p.priority;
+    o.priority = o.priority || p.priority; if (p.asPeak) o.asPeak = true;
     for (const f of ["name", "ele", "type", "lat", "lon", "sac", "country", "region"]) if (o[f] == null || o[f] === "") o[f] = p[f];
     const ids = new Set(o.visits.map(v => v.id));
     for (const v of p.visits) if (!ids.has(v.id)) o.visits.push(v);
@@ -1303,7 +1307,14 @@ function openGpxImport(g) {
   };
 }
 /* Deuxième fenêtre après l'import : noter les sommets traversés (pas les cols ni les refuges) et ajouter des photos. */
-const isRealPeak = p => (!p.type || p.type === "peak") && !/^(col|cabane|refuge|rifugio|capanna|passo|h[uü]tte|pass)\b/i.test(p.name || "");
+const baseIsPeak = p => (!p.type || p.type === "peak") && !/^(col|cabane|refuge|rifugio|capanna|passo|h[uü]tte|pass)\b/i.test(p.name || "");
+/* « Compter comme sommet » (fiche d'un col / refuge) : exception choisie par l'utilisateur, enregistrée dans la fiche. */
+const isRealPeak = p => {
+  const a = state.peaks[p.id] && state.peaks[p.id].asPeak;
+  if (a === true) return true;
+  if (a === undefined && /trou de la mouche/i.test(p.name || "")) return true; // exception demandée par Hugo (modifiable dans la fiche)
+  return baseIsPeak(p);
+};
 function openSummitReview(items) {
   const mkThumbs = () => el("div", {});
   const addPhotos = async (files, arr, thumbs) => {
