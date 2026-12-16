@@ -890,6 +890,9 @@ $("#bStats").addEventListener("click", () => {
       tb.append(el("tr", {}, el("td", {}, y), el("td", {}, byYear[y].visits), el("td", {}, byYear[y].uniq.size), el("td", {}, y === "?" ? "" : cum)));
     }
     body.append(el("h3", {}, "Par année"), Object.keys(byYear).length ? tb : el("div", { class: "meta" }, "Pas encore de visite."));
+    const perM = Array(12).fill(0); for (const { v } of allVisits) if (v.date) perM[+v.date.slice(5, 7) - 1]++;
+    const tm = el("table", {}); perM.forEach((n, i) => tm.append(el("tr", {}, el("td", {}, months[i]), el("td", {}, n))));
+    body.append(el("h3", {}, "Sorties par mois (toutes années)"), tm);
     // liste de tout ce qui est visité, pour vérifier / corriger (clic = fiche)
     const lastDate = r => r.visits.map(v => v.date).sort().pop() || "";
     const row = r => el("div", { class: "it", style: "cursor:pointer;padding:6px 0;border-bottom:1px solid #eef1ee;display:flex;gap:8px;justify-content:space-between",
@@ -900,9 +903,6 @@ $("#bStats").addEventListener("click", () => {
     body.append(el("h3", {}, "Mes sommets visités (" + recs.length + ")"),
       recs.length ? el("div", {}, [...recs].sort(byDate).map(row)) : el("div", { class: "meta" }, "Aucun sommet visité pour l'instant."));
     if (others.length) body.append(el("h3", {}, "Cols et refuges visités (non comptés dans les stats) (" + others.length + ")"), el("div", {}, [...others].sort(byDate).map(row)));
-    const perM = Array(12).fill(0); for (const { v } of allVisits) if (v.date) perM[+v.date.slice(5, 7) - 1]++;
-    const tm = el("table", {}); perM.forEach((n, i) => tm.append(el("tr", {}, el("td", {}, months[i]), el("td", {}, n))));
-    body.append(el("h3", {}, "Sorties par mois (toutes années)"), tm);
   };
   const stat = (n, l) => el("div", { class: "stat" }, el("b", {}, n), el("small", {}, l));
   const minInput = el("input", { type: "number", min: 0, step: 100, value: 2000, style: "width:90px;padding:4px" });
