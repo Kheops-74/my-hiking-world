@@ -73,7 +73,7 @@ main{flex:1;display:flex;min-height:0;position:relative}
 .pp .row>*{flex:1}
 .pp .visit{border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin:6px 0;font-size:13px;background:#fafcfa}
 .pp .visit .h{display:flex;justify-content:space-between;gap:6px}
-.pp .visit img{height:54px;width:54px;object-fit:cover;border-radius:5px;margin:4px 4px 0 0;cursor:pointer}
+.pp .visit img{height:84px;width:84px;object-fit:cover;border-radius:7px;margin:4px 4px 0 0;cursor:pointer}
 .btn{background:var(--green);color:#fff;border:0;border-radius:8px;padding:8px 12px;font:inherit;font-size:14px;cursor:pointer}
 .btn.sec{background:#e9eee9;color:#1d2a1f}
 .btn.red{background:#c0392b}
@@ -96,7 +96,18 @@ table{border-collapse:collapse;width:100%;font-size:14px}
 td,th{border-bottom:1px solid #eee;padding:5px 6px;text-align:left}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:10px;z-index:4000;display:none;max-width:90vw;font-size:14px}
 #lightbox{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:3500;display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px}
-#lightbox img{max-width:96vw;max-height:80vh}
+#lightbox img{max-width:96vw;max-height:80vh;object-fit:contain;user-select:none;-webkit-user-drag:none}
+#lightbox .lbmain{display:flex;align-items:center;justify-content:center;width:100%;position:relative;flex:1;min-height:0;touch-action:pan-y}
+#lightbox .lbnav{position:absolute;top:50%;transform:translateY(-50%);background:rgba(255,255,255,.16);color:#fff;border:0;border-radius:50%;width:46px;height:46px;font-size:26px;cursor:pointer}
+#lightbox .lbnav:hover{background:rgba(255,255,255,.3)}
+#lightbox .lbprev{left:10px}#lightbox .lbnext{right:10px}
+#lightbox .lbcap{color:#ddd;font-size:14px;text-align:center;padding:0 12px}
+#lightbox .lbbar{padding-bottom:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:6px;margin:6px 0}
+.pgrid .ph{position:relative}
+.pgrid img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;cursor:pointer;display:block;transition:transform .12s}
+.pgrid img:hover{transform:scale(1.03)}
+.pgrid .x{position:absolute;top:4px;right:4px;padding:0 6px}
 .legend{background:#fff;padding:6px 8px;border-radius:8px;font-size:12px;box-shadow:0 1px 5px rgba(0,0,0,.3);line-height:1.5}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px}
 @media (max-width:760px){
@@ -432,9 +443,9 @@ function openTrackSheet(tid) {
   for (const x of [...summits, ...others]) peaksEl.append(el("div", { class: "it", style: "cursor:pointer;padding:4px 0", onclick: () => { m.remove(); openPeak(x.r.id, 14); } },
     (isRealPeak(x.r) ? "▲ " : (x.r.type === "hut" || /^(cabane|refuge|rifugio|capanna|h[uü]tte)\b/i.test(x.r.name || "")) ? "⌂ " : "⇄ ") + (x.r.name || "(sans nom)") + (x.r.ele != null ? " · " + x.r.ele + " m" : "") + (x.v.rating != null ? " · " + x.v.rating + "/10" : "")));
   const ph = el("div", {}), addIn = el("input", { type: "file", accept: "image/*", multiple: true });
-  const drawPh = () => { ph.textContent = ""; (t.photos || []).forEach((src, i) => ph.append(el("span", { style: "position:relative;display:inline-block" },
-    el("img", { src, alt: "photo", style: "height:70px;width:70px;object-fit:cover;border-radius:6px;margin:3px 3px 0 0;cursor:pointer", onclick: () => { m.remove(); openLightbox(src, null); } }),
-    el("button", { class: "btn red small", type: "button", style: "position:absolute;top:4px;right:4px;padding:0 5px", title: "Retirer cette photo", onclick: () => { if (!confirm("Retirer cette photo de la sortie ?")) return; t.photos.splice(i, 1); mutate(); drawPh(); } }, "×")))); };
+  const drawPh = () => { ph.textContent = ""; ph.className = "pgrid"; const items = (t.photos || []).map(src => ({ src, id: null, cap: (t.name || "Sortie") + (t.date ? " · " + t.date : "") })); (t.photos || []).forEach((src, i) => ph.append(el("div", { class: "ph" },
+    el("img", { src, alt: "photo", onclick: () => openLightbox(items, i) }),
+    el("button", { class: "btn red small x", type: "button", title: "Retirer cette photo", onclick: () => { if (!confirm("Retirer cette photo de la sortie ?")) return; t.photos.splice(i, 1); mutate(); drawPh(); } }, "×")))); };
   addIn.addEventListener("change", async () => {
     t.photos = t.photos || [];
     for (const f of addIn.files) { try { t.photos.push(await compressImage(f)); } catch { toast("Photo illisible : " + f.name); } }
@@ -687,7 +698,10 @@ function buildPopup(id) {
     if (link) box.append(el("div", {}, el("a", { href: link, target: "_blank", rel: "noopener noreferrer" }, "🔗 Activité / itinéraire")));
     else if (v.link) box.append(el("div", { class: "meta" }, v.link));
     const ph = el("div", {});
-    for (const src of v.photos) ph.append(el("img", { src, alt: "photo", onclick: () => openLightbox(src, id) }));
+    for (const src of v.photos) ph.append(el("img", { src, alt: "photo", onclick: () => {
+      const all = sorted.flatMap(x => x.photos.map(s2 => ({ src: s2, id, cap: (p.name || "") + (x.date ? " · " + x.date : "") })));
+      openLightbox(all, all.findIndex(x => x.src === src));
+    } }));
     box.append(ph); root.append(box);
   }
   // nouvelle visite
@@ -804,12 +818,40 @@ function modal(title, ...content) {
   const m = el("div", { class: "modal", onclick: e => { if (e.target === m) m.remove(); } }, box);
   document.body.append(m); return m;
 }
-function openLightbox(src, id) {
-  const lb = $("#lightbox"); lb.textContent = ""; lb.style.display = "flex";
-  lb.append(el("img", { src }), el("div", {},
-    id ? el("button", { class: "btn", onclick: () => { lb.style.display = "none"; document.querySelectorAll(".modal").forEach(x => x.remove()); openPeak(id, 14); } }, "Voir la fiche") : null, " ",
-    el("button", { class: "btn sec", onclick: () => lb.style.display = "none" }, "Fermer")));
+/* Visionneuse photos : openLightbox(liste, index) avec liste = [{src, id?, cap?}] ; flèches clavier, Échap, glissement du doigt. */
+let lbState = null;
+function openLightbox(list, index, opts) {
+  if (typeof list === "string") list = [{ src: list, id: index }], index = 0; // ancien appel (src, id)
+  if (!list || !list.length) return;
+  const lb = $("#lightbox"); lbState = { list, i: Math.max(0, Math.min(list.length - 1, index || 0)) };
+  lb.style.display = "flex";
+  const close = () => { lb.style.display = "none"; lbState = null; lb.textContent = ""; };
+  const img = el("img", { alt: "photo" }), cap = el("div", { class: "lbcap" }), count = el("div", { class: "lbcap" });
+  const prev = el("button", { class: "lbnav lbprev", type: "button", title: "Précédente (←)", onclick: e => { e.stopPropagation(); go(-1); } }, "‹");
+  const next = el("button", { class: "lbnav lbnext", type: "button", title: "Suivante (→)", onclick: e => { e.stopPropagation(); go(1); } }, "›");
+  const fiche = el("button", { class: "btn", type: "button" }, "Voir la fiche");
+  fiche.onclick = () => { const id = lbState.list[lbState.i].id; close(); document.querySelectorAll(".modal").forEach(x => x.remove()); if (id) openPeak(id, 14); };
+  const main = el("div", { class: "lbmain", onclick: e => { if (e.target === main) close(); } }, prev, img, next);
+  lb.textContent = ""; lb.append(main, cap, el("div", { class: "lbbar" }, count, fiche, el("button", { class: "btn sec", type: "button", onclick: close }, "Fermer (Échap)")));
+  function go(d) { const n = lbState.list.length; lbState.i = (lbState.i + d + n) % n; show(); }
+  function show() {
+    const it = lbState.list[lbState.i]; img.src = it.src; cap.textContent = it.cap || "";
+    count.textContent = (lbState.i + 1) + " / " + lbState.list.length;
+    fiche.hidden = !it.id; prev.hidden = next.hidden = lbState.list.length < 2;
+    const nx = lbState.list[(lbState.i + 1) % lbState.list.length]; if (nx) new Image().src = nx.src;
+  }
+  lbState.go = go; lbState.close = close;
+  let x0 = null;
+  main.addEventListener("touchstart", e => { x0 = e.touches[0].clientX; }, { passive: true });
+  main.addEventListener("touchend", e => { if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null; if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1); }, { passive: true });
+  show();
 }
+document.addEventListener("keydown", e => {
+  if (!lbState) return;
+  if (e.key === "ArrowRight") { lbState.go(1); e.preventDefault(); e.stopPropagation(); }
+  else if (e.key === "ArrowLeft") { lbState.go(-1); e.preventDefault(); e.stopPropagation(); }
+  else if (e.key === "Escape") { lbState.close(); e.preventDefault(); e.stopPropagation(); }
+}, true);
 /* Statistiques : calculées à partir des données enregistrées (altitude mémorisée avec chaque sommet). */
 $("#bStats").addEventListener("click", () => {
   const recs = Object.values(state.peaks).filter(r => r.visits.length);
@@ -854,10 +896,11 @@ $("#bStats").addEventListener("click", () => {
 });
 /* Galerie : toutes les photos, rattachées à leur sommet et à leur visite */
 $("#bGallery").addEventListener("click", () => {
-  const g = el("div", { class: "grid" }); let n = 0;
-  for (const r of Object.values(state.peaks)) for (const v of r.visits) for (const src of v.photos) {
-    n++; g.append(el("figure", { onclick: () => openLightbox(src, r.id) }, el("img", { src, loading: "lazy" }), el("figcaption", {}, (r.name || "?") + " · " + (v.date || ""))));
-  }
+  const g = el("div", { class: "grid" }), items = [];
+  for (const r of Object.values(state.peaks)) for (const v of r.visits) for (const src of v.photos) items.push({ src, id: r.id, cap: (r.name || "?") + " · " + (v.date || "") });
+  for (const t of Object.values(state.tracks || {})) for (const src of (t.photos || [])) items.push({ src, id: null, cap: "Sortie : " + (t.name || "") + " · " + (t.date || "") });
+  const n = items.length;
+  items.forEach((it, i) => g.append(el("figure", { onclick: () => openLightbox(items, i) }, el("img", { src: it.src, loading: "lazy" }), el("figcaption", {}, it.cap))));
   modal("Galerie (" + n + ")", n ? g : el("div", {}, "Aucune photo pour l'instant."));
 });
 /* Données : export / import */
