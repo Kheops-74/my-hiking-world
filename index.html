@@ -703,11 +703,21 @@ async function loadPhoto(id) {
   finally { phLoading.delete(id); }
 }
 /* Enregistre une photo (data:… ou Blob) et renvoie sa référence « ph:<id> ». */
+let phByKey = null;
+async function phKeyOf(str) { const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str)); return [...new Uint8Array(h)].slice(0, 16).map(x => x.toString(16).padStart(2, "0")).join(""); }
 async function storePhoto(data) {
   await idbReady;
+  // même photo déjà enregistrée (ex. reçue à la fois du cloud et de cet appareil) : on réutilise sa référence
+  let k = null;
+  if (typeof data === "string") {
+    k = await phKeyOf(data);
+    if (!phByKey) { phByKey = new Map(); for (const p of await idbAll("photos")) if (p.k) phByKey.set(p.k, p.id); }
+    if (phByKey.has(k)) return "ph:" + phByKey.get(k);
+  }
   const blob = typeof data === "string" ? dataUrlToBlob(data) : data;
   const id = uid() + uid();
-  await idbPutStrict("photos", [{ id, blob, up: 0 }]);
+  await idbPutStrict("photos", [{ id, blob, up: 0, k }]);
+  if (k && phByKey) phByKey.set(k, id);
   setPhUrl(id, blob); schedulePhotoUpload();
   return "ph:" + id;
 }
@@ -715,7 +725,8 @@ async function addPhotoFile(f) { return storePhoto(await compressImage(f, 1600, 
 /* Remplace les photos « data:… » d'un état par des références (les données d'origine ne sont retirées qu'après écriture réussie). */
 async function migratePhotosIn(st) {
   let n = 0;
-  const fix = async arr => { if (!Array.isArray(arr)) return; for (let i = 0; i < arr.length; i++) if (typeof arr[i] === "string" && arr[i].startsWith("data:")) { arr[i] = await storePhoto(arr[i]); n++; } };
+  const fix = async arr => { if (!Array.isArray(arr)) return; for (let i = 0; i < arr.length; i++) if (typeof arr[i] === "string" && arr[i].startsWith("data:")) { arr[i] = await storePhoto(arr[i]); n++; }
+    const u = [...new Set(arr)]; if (u.length !== arr.length) { arr.length = 0; arr.push(...u); n++; } };
   for (const r of Object.values(st.peaks || {})) for (const v of (r.visits || [])) await fix(v.photos);
   for (const t of Object.values(st.tracks || {})) await fix(t.photos);
   return n;
@@ -1179,7 +1190,7 @@ async function syncNow(interactive) {
       }
     }
   } catch (e) {
-    console.error(e); syncMsg = "☁ erreur"; if (interactive) toast("Synchronisation impossible : " + (e.message || e), 7000);
+    console.error(e); syncMsg = "☁ erreur"; toast("⚠ Synchronisation impossible : " + (e.message || e) + ". Tes données restent sur cet appareil.", 9000);
   } finally { syncing = false; updateBadge(); }
 }
 function scheduleSync() { clearTimeout(syncTimer); updateBadge(); if (sb && session) syncTimer = setTimeout(() => syncNow(false), 1500); }
@@ -1200,6 +1211,24 @@ $("#bAccount").addEventListener("click", () => {
     const m = modal("Compte", el("p", {}, "Connecté : ", el("b", {}, session.user.email)),
       el("p", {}, el("button", { class: "btn", onclick: () => { m.remove(); syncNow(true); } }, "Synchroniser maintenant")),
       el("p", {}, el("button", { class: "btn sec", onclick: async () => { await sb.auth.signOut(); session = null; m.remove(); updateBadge(); toast("Déconnecté. Tes données restent sur cet appareil."); } }, "Se déconnecter")));
+    // État du compte en ligne + récupération (fusion : rien n'est jamais effacé)
+    const cloudInfo = el("p", { class: "meta" }, "Lecture de ton compte en ligne…");
+    const cnt = st => Object.keys(st.tracks || {}).length + " sortie(s), " + Object.values(st.peaks || {}).reduce((n, r) => n + (r.visits || []).length, 0) + " visite(s)";
+    m.querySelector(".box").append(el("p", {}, "Sur cet appareil : ", el("b", {}, cnt(state))), cloudInfo,
+      el("p", {}, el("button", { class: "btn", onclick: async () => {
+        try {
+          const c = await fetchCloud(); if (!c) { toast("Ton compte en ligne est vide."); return; }
+          const cs = normalizeAny(c.payload); if (!cs) { toast("Données du compte illisibles."); return; }
+          backupLocal("avant-recuperation"); state = mergeStates(state, cs); syncMarkersFromState(); persist(); refreshAll();
+          meta.lastSyncedAt = null; meta.dirty = true; await pushCloud(); persist();
+          m.remove(); toast("Données de ton compte récupérées ✔ (" + cnt(state) + ")", 6000);
+        } catch (e) { console.error(e); toast("⚠ Récupération impossible : " + (e.message || e), 9000); }
+      } }, "Récupérer les données de mon compte")));
+    fetchCloud().then(c => {
+      if (!c) { cloudInfo.textContent = "Ton compte en ligne ne contient encore aucune donnée."; return; }
+      const cs = normalizeAny(c.payload) || { peaks: {}, tracks: {} };
+      cloudInfo.textContent = "Dans ton compte en ligne : " + cnt(cs) + " · mis à jour le " + new Date(c.updated_at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) + ".";
+    }).catch(e => { cloudInfo.textContent = "⚠ Impossible de lire ton compte en ligne : " + (e.message || e); });
     // Espace administrateur : la base ne répond « admin » qu'au compte désigné (table admins) ; rien n'est caché dans le code.
     sb.rpc("admin_overview").then(({ data }) => {
       if (data && data.is_admin && m.isConnected) m.querySelector(".box").append(el("p", {}, el("button", { class: "btn sec", onclick: () => { m.remove(); openAdmin(); } }, "🔧 Administration")));
