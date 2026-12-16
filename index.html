@@ -336,7 +336,12 @@ function drawTracks() {
   for (const t of Object.values(state.tracks || {})) {
     const ln = L.polyline(t.pts, { color: "#e8590c", weight: 3, opacity: .8 });
     ln.bindPopup(() => el("div", {}, el("b", {}, t.name || "Sortie"), el("div", { class: "meta" }, t.date || ""),
-      t.link && safeUrl(t.link) ? el("a", { href: safeUrl(t.link), target: "_blank", rel: "noopener noreferrer" }, "🔗 Strava") : ""));
+      t.link && safeUrl(t.link) ? el("a", { href: safeUrl(t.link), target: "_blank", rel: "noopener noreferrer" }, "🔗 Strava") : "",
+      el("div", {}, el("button", { class: "btn red small", type: "button", onclick: () => {
+        if (!confirm("Supprimer ce tracé ? (les visites des sommets restent)")) return;
+        for (const r of Object.values(state.peaks)) for (const v of r.visits) if (v.track === t.id) v.track = "";
+        delete state.tracks[t.id]; map.closePopup(); mutate();
+      } }, "Supprimer le tracé"))));
     ln.addTo(tracksLayer); trackLines.set(t.id, ln);
   }
 }
@@ -1016,18 +1021,22 @@ function openGpxImport(g) {
     el("hr"), el("b", {}, "Sommets près du tracé (coche ceux que tu as faits)"), list,
     el("div", { class: "actions" },
       el("button", { class: "btn sec", type: "button", onclick: render }, "Rechercher"), " ",
-      el("button", { class: "btn", type: "button", onclick: () => {
-        const sel = rows.filter(r => r.cb.checked);
-        if (!date.value) { toast("Indique la date."); return; }
-        if (link.value.trim() && !safeUrl(link.value.trim())) { toast("Le lien doit commencer par http:// ou https://"); return; }
-        if (!sel.length) { toast("Coche au moins un sommet."); return; }
-        const tid = uid();
-        state.tracks = state.tracks || {};
-        state.tracks[tid] = { id: tid, name: g.name || "Sortie", date: date.value, link: link.value.trim(), pts: simplifyTrack(g.pts) };
-        for (const r of sel) ensureRec(r.p).visits.push(normVisit({ date: date.value, comment: note.value.trim(), link: link.value.trim(), track: tid }));
-        if (gpxLayer) { map.removeLayer(gpxLayer); gpxLayer = null; }
-        mutate(); m.remove(); toast(sel.length + " visite(s) et le tracé enregistrés ✔");
-      } }, "Ajouter les visites"))));
+      el("button", { class: "btn", type: "button", onclick: () => save(true) }, "Ajouter les visites"), " ",
+      el("button", { class: "btn sec", type: "button", onclick: () => save(false) }, "Valider le tracé"))));
+  const save = needPeaks => {
+    const sel = rows.filter(r => r.cb.checked);
+    if (!date.value) { toast("Indique la date."); return; }
+    if (link.value.trim() && !safeUrl(link.value.trim())) { toast("Le lien doit commencer par http:// ou https://"); return; }
+    if (needPeaks && !sel.length) { toast("Coche au moins un sommet, ou clique « Valider le tracé »."); return; }
+    const tid = uid();
+    state.tracks = state.tracks || {};
+    state.tracks[tid] = { id: tid, name: g.name || note.value.trim() || "Sortie", date: date.value, link: link.value.trim(), pts: simplifyTrack(g.pts) };
+    for (const r of sel) ensureRec(r.p).visits.push(normVisit({ date: date.value, comment: note.value.trim(), link: link.value.trim(), track: tid }));
+    if (gpxLayer) { map.removeLayer(gpxLayer); gpxLayer = null; }
+    mutate(); m.remove();
+    toast(sel.length ? sel.length + " visite(s) et le tracé enregistrés ✔" : "Tracé enregistré ✔");
+    showTrack(tid);
+  };
 }
 $("#bGpx").addEventListener("click", () => $("#gpxFile").click());
 $("#gpxFile").addEventListener("change", async e => {
