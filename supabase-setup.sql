@@ -28,3 +28,30 @@ begin
 end $$;
 drop trigger if exists signup_limit on auth.users;
 create trigger signup_limit before insert on auth.users for each row execute function public.check_signup_limit();
+
+-- Espace administrateur (voir l'appli : Compte > Administration). Désigner un admin :
+--   insert into public.admins (user_id) select id from auth.users where email = 'ton@email';
+create table if not exists public.admins (user_id uuid primary key references auth.users(id) on delete cascade);
+alter table public.admins enable row level security;
+create or replace function public.is_admin() returns boolean language sql security definer set search_path = public as $$
+  select exists (select 1 from public.admins where user_id = auth.uid());
+$$;
+create or replace function public.admin_overview() returns json language plpgsql security definer set search_path = public, auth as $$
+begin
+  if not public.is_admin() then return json_build_object('is_admin', false); end if;
+  return json_build_object('is_admin', true,
+    'max_users', (select value::int from public.app_settings where key = 'max_users'),
+    'users', coalesce((select json_agg(json_build_object('email', email, 'created_at', created_at, 'last_sign_in_at', last_sign_in_at) order by created_at) from auth.users), '[]'::json));
+end $$;
+create or replace function public.admin_set_max_users(n int) returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_admin() then raise exception 'Reserve a l''administrateur'; end if;
+  if n is null or n < 1 or n > 1000 then raise exception 'Nombre invalide'; end if;
+  insert into public.app_settings (key, value) values ('max_users', n::text) on conflict (key) do update set value = excluded.value;
+end $$;
+revoke all on function public.is_admin() from public, anon;
+revoke all on function public.admin_overview() from public, anon;
+revoke all on function public.admin_set_max_users(int) from public, anon;
+grant execute on function public.is_admin() to authenticated;
+grant execute on function public.admin_overview() to authenticated;
+grant execute on function public.admin_set_max_users(int) to authenticated;
