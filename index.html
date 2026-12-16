@@ -914,9 +914,11 @@ function parseGpx(text) {
 }
 function nearTrack(pts, maxM) {
   // on sous-échantillonne le tracé pour rester rapide, puis on cherche les sommets proches
-  const step = Math.max(1, Math.floor(pts.length / 1500)), s = pts.filter((_, i) => i % step === 0);
-  const lats = s.map(q => q.lat), lons = s.map(q => q.lon), pad = 0.004;
-  const box = [Math.min(...lats) - pad, Math.max(...lats) + pad, Math.min(...lons) - pad, Math.max(...lons) + pad];
+  const s = pts;
+  let la0 = 90, la1 = -90, lo0 = 180, lo1 = -180;
+  for (const q of s) { if (q.lat < la0) la0 = q.lat; if (q.lat > la1) la1 = q.lat; if (q.lon < lo0) lo0 = q.lon; if (q.lon > lo1) lo1 = q.lon; }
+  const pad = maxM / 60000;
+  const box = [la0 - pad, la1 + pad, lo0 - pad, lo1 + pad];
   const all = new Map();
   for (const p of peaks.values()) all.set(p.id, p);
   for (const r of Object.values(state.peaks)) if (r.lat != null && !all.has(r.id)) all.set(r.id, r);
@@ -942,22 +944,22 @@ function openGpxImport(g) {
   const render = () => {
     list.textContent = ""; rows.length = 0;
     const found = nearTrack(g.pts, +radius.value || 150);
-    if (!found.length) list.append(el("p", { class: "meta" }, "Aucun sommet chargé à proximité du tracé. Zoome sur la zone pour que les sommets se chargent, puis clique « Rechercher »."));
+    if (!found.length) list.append(el("p", { class: "meta" }, "Aucun sommet à moins de " + (+radius.value || 300) + " m du tracé. Augmente la distance, ou zoome sur la zone pour charger les sommets, puis clique « Rechercher »."));
     for (const f of found) {
-      const cb = el("input", { type: "checkbox" }); cb.checked = f.d <= 60;
+      const cb = el("input", { type: "checkbox" }); cb.checked = f.d <= 150;
       rows.push({ cb, p: f.p });
       list.append(el("label", { style: "display:flex;gap:8px;align-items:center;margin:4px 0" }, cb,
         (f.p.name || "(sans nom)") + (f.p.ele != null ? " · " + f.p.ele + " m" : "") + " · à " + f.d + " m du tracé"));
     }
   };
-  const radius = el("input", { type: "number", value: 150, min: 20, step: 10, style: "width:80px" });
+  const radius = el("input", { type: "number", value: 300, min: 20, step: 50 });
   radius.addEventListener("change", render);
   render();
-  const m = modal("Importer une rando",
+  const m = modal("Importer une rando", el("div", { class: "pp" },
     el("p", {}, (g.name || "Tracé") + " — " + g.pts.length + " points" + (g.date ? ", le " + g.date : "")),
     el("div", { class: "row" }, el("div", {}, el("label", {}, "Date"), date), el("div", {}, el("label", {}, "Distance max au tracé (m)"), radius)),
     el("label", {}, "Lien Strava"), link, el("label", {}, "Commentaire"), note,
-    el("b", {}, "Sommets traversés (coche ceux que tu as faits)"), list,
+    el("hr"), el("b", {}, "Sommets près du tracé (coche ceux que tu as faits)"), list,
     el("div", { class: "actions" },
       el("button", { class: "btn sec", type: "button", onclick: render }, "Rechercher"), " ",
       el("button", { class: "btn", type: "button", onclick: () => {
@@ -967,7 +969,7 @@ function openGpxImport(g) {
         if (!sel.length) { toast("Coche au moins un sommet."); return; }
         for (const r of sel) ensureRec(r.p).visits.push(normVisit({ date: date.value, comment: note.value.trim(), link: link.value.trim() }));
         mutate(); m.remove(); toast(sel.length + " visite(s) ajoutée(s) ✔");
-      } }, "Ajouter les visites")));
+      } }, "Ajouter les visites"))));
 }
 $("#bGpx").addEventListener("click", () => $("#gpxFile").click());
 $("#gpxFile").addEventListener("change", async e => {
