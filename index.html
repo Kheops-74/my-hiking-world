@@ -44,7 +44,17 @@ main{flex:1;display:flex;min-height:0;position:relative}
 .geo select{flex:1;min-width:0;font:inherit;font-size:13px;padding:3px}
 .minele{font-size:13px;color:#566;display:flex;align-items:center;gap:4px;width:100%}
 .minele input{width:90px;font:inherit;font-size:13px;padding:3px 5px;border:1px solid var(--line);border-radius:6px}
-#list{overflow:auto;flex:1}
+[hidden]{display:none!important}
+.tabs{display:flex;border-bottom:1px solid var(--line)}
+.tabs button{flex:1;border:0;background:#f4f7f4;padding:9px;font:inherit;font-size:14px;cursor:pointer;border-bottom:3px solid transparent}
+.tabs button.on{background:#fff;font-weight:600;border-bottom-color:var(--green,#2f9e44)}
+#list,#tracksList{overflow:auto;flex:1}
+#tracksList .it{padding:9px 12px;border-bottom:1px solid #eef1ee;cursor:pointer}
+#tracksList .it:hover{background:#eef7f0}
+#tracksList .l1{display:flex;gap:8px;justify-content:space-between}
+#tracksList .nm{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#tracksList .al{color:#566;font-size:13px;flex:none}
+#tracksList .empty{padding:14px;color:#566;font-size:14px}
 #list .it{padding:9px 12px;border-bottom:1px solid #eef1ee;cursor:pointer;display:flex;gap:8px;align-items:center}
 #list .it:hover{background:#eef7f0}
 #list .dot{width:12px;height:12px;border-radius:50%;flex:none;border:2px solid #fff;box-shadow:0 0 0 1px #0004}
@@ -123,6 +133,7 @@ td,th{border-bottom:1px solid #eee;padding:5px 6px;text-align:left}
 <main>
   <div id="map"></div>
   <aside id="panel">
+    <div class="tabs"><button id="tabPeaks" class="on" type="button">Sommets</button><button id="tabTracks" type="button">Sorties</button></div>
     <div class="top">
       <span id="count">0</span>
       <div id="lodNote" class="meta" hidden></div>
@@ -135,6 +146,7 @@ td,th{border-bottom:1px solid #eee;padding:5px 6px;text-align:left}
       </select>
     </div>
     <div id="list"></div>
+    <div id="tracksList" hidden></div>
   </aside>
 </main>
 <div id="toast"></div>
@@ -189,6 +201,7 @@ function download(name, text, mime) {
 /* Format V3 : { version:3, updatedAt, peaks:{ [id]: {id,name,ele,type,lat,lon,sac,priority,visits:[{id,date,rating,comment,photos[],link}]} } }
    Les anciennes clés randoPeaksV1 / randoPeaksV2 ne sont JAMAIS modifiées ni supprimées. */
 const KEY = "randoPeaksV3", META = "randoMetaV3";
+let panelTab = "peaks";
 let state = { version: 3, updatedAt: null, peaks: {}, tracks: {} };
 let meta = { lastSyncedAt: null, dirty: false };
 
@@ -718,7 +731,7 @@ function renderList() {
       el("span", { class: "al" }, (p.sac && SAC[p.sac] ? "T" + SAC[p.sac][0] + " · " : "") + (p.ele != null ? p.ele + " m" : ""))));
   }
 }
-function refreshAll() { restyleMarkers(); renderList(); updateBadge(); drawTracks(); buildGeoFilters(); geoBackfill(); }
+function refreshAll() { restyleMarkers(); renderList(); updateBadge(); drawTracks(); buildGeoFilters(); geoBackfill(); renderTracksList(); }
 $("#filter").addEventListener("change", refreshAll);
 $("#sort").addEventListener("change", renderList);
 try { const v = localStorage.getItem("mhwMinEle"); if (v) $("#minEle").value = v; } catch {}
@@ -1050,6 +1063,31 @@ syncMarkersFromState();
 refreshAll();
 if (location.hash.startsWith("#access_token") || location.search.includes("code=")) setTimeout(() => { history.replaceState(null, "", location.pathname); }, 3000);
 initCache().then(loadView);
+/* ========================= Historique des sorties ========================= */
+function setTab(t) {
+  panelTab = t;
+  $("#tabPeaks").classList.toggle("on", t === "peaks"); $("#tabTracks").classList.toggle("on", t === "tracks");
+  $("#panel .top").hidden = t !== "peaks"; $("#list").hidden = t !== "peaks"; $("#tracksList").hidden = t !== "tracks";
+  renderTracksList();
+}
+function renderTracksList() {
+  const box = $("#tracksList"); if (!box || panelTab !== "tracks") return;
+  const arr = Object.values(state.tracks || {}).sort((a, b) => ((b.stats && b.stats.start) || b.date || "").localeCompare((a.stats && a.stats.start) || a.date || ""));
+  box.textContent = "";
+  if (!arr.length) { box.append(el("div", { class: "empty" }, "Aucune sortie pour l'instant. Utilise « Importer GPX » pour en ajouter.")); return; }
+  box.append(el("div", { class: "empty", style: "padding:8px 12px" }, arr.length + " sortie" + (arr.length > 1 ? "s" : "") + " · la plus récente en premier"));
+  for (const t of arr) {
+    const st = t.stats || {}; let dist = st.dist;
+    if (dist == null) { dist = 0; for (let i = 1; i < t.pts.length; i++) dist += distM(t.pts[i - 1][0], t.pts[i - 1][1], t.pts[i][0], t.pts[i][1]); }
+    const d = t.date ? new Date(t.date + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" }) : "date inconnue";
+    box.append(el("div", { class: "it", onclick: () => { $("#panel").classList.remove("open"); showTrack(t.id); openTrackSheet(t.id); } },
+      el("div", { class: "l1" }, el("span", { class: "nm" }, t.name || "Sortie"), el("span", { class: "al" }, d)),
+      el("div", { class: "al" }, (dist / 1000).toFixed(1) + " km" + (st.up != null ? " · +" + st.up + " m" : "") + (st.dur ? " · " + fmtDur(st.dur) : ""))));
+  }
+}
+$("#tabPeaks").addEventListener("click", () => setTab("peaks"));
+$("#tabTracks").addEventListener("click", () => setTab("tracks"));
+
 /* ========================= Import GPX (ex. export Strava) ========================= */
 let gpxLayer = null;
 function distM(a, b, c, d) { // distance approx. en mètres (suffisant pour < quelques km)
