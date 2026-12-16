@@ -24,3 +24,8 @@
 - Chaque modification est enregistrée sur l'appareil, puis envoyée au cloud 1,5 s plus tard.
 - À l'ouverture de l'appli, elle compare avec le cloud. Si les deux ont changé, elle propose : Fusionner (conseillé), Garder le cloud, Garder l'appareil.
 - Une copie de sécurité locale est faite avant tout remplacement.
+
+## Repartir de zéro
+Données → « Tout effacer (repartir de zéro) » : efface sommets visités, sorties, tracés et photos sur l'appareil
+et, si tu es connecté, dans ton compte en ligne (les autres appareils se mettent à jour à leur prochaine synchro).
+Une copie reste sur l'appareil : Données → « Restaurer une sauvegarde automatique ».
