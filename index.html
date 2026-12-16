@@ -805,6 +805,7 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 if (sb) {
   sb.auth.onAuthStateChange((ev, s) => {
     session = s;
+    if (ev === "PASSWORD_RECOVERY") setTimeout(openNewPassword, 300);
     if (s && (ev === "INITIAL_SESSION" || ev === "SIGNED_IN")) setTimeout(() => syncNow(false), 0);
     updateBadge();
   });
@@ -816,14 +817,72 @@ $("#bAccount").addEventListener("click", () => {
       el("p", {}, el("button", { class: "btn", onclick: () => { m.remove(); syncNow(true); } }, "Synchroniser maintenant")),
       el("p", {}, el("button", { class: "btn sec", onclick: async () => { await sb.auth.signOut(); session = null; m.remove(); updateBadge(); toast("Déconnecté. Tes données restent sur cet appareil."); } }, "Se déconnecter")));
   } else {
-    const email = el("input", { type: "email", placeholder: "ton@email.fr", style: "padding:8px;width:100%;font-size:16px" });
-    const m = modal("Connexion", el("p", {}, "Entre ton e-mail : tu recevras un lien de connexion (pas de mot de passe). Ouvre ce lien sur l'appareil que tu veux connecter."), email,
-      el("p", {}, el("button", { class: "btn", onclick: async () => {
-        const { error } = await sb.auth.signInWithOtp({ email: email.value.trim(), options: { emailRedirectTo: location.origin + location.pathname } });
-        if (error) toast("Erreur : " + error.message, 7000); else { m.remove(); toast("Lien envoyé ! Regarde ta boîte mail (et les spams).", 8000); }
-      } }, "Recevoir le lien")));
+    openLogin("login");
   }
 });
+function authMsg(e) {
+  const m = (e && e.message) || String(e);
+  if (/invalid login/i.test(m)) return "E-mail ou mot de passe incorrect.";
+  if (/already registered|already been registered/i.test(m)) return "Cet e-mail a déjà un compte : utilise « Se connecter ».";
+  if (/email not confirmed/i.test(m)) return "E-mail pas encore confirmé : ouvre le lien reçu par e-mail.";
+  if (/password should be at least/i.test(m)) return "Mot de passe trop court (8 caractères minimum).";
+  if (/rate limit|too many/i.test(m)) return "Trop d'essais : attends quelques minutes.";
+  return m;
+}
+function openLogin(mode) {
+  const email = el("input", { type: "email", placeholder: "ton@email.fr", autocomplete: "email", style: "padding:8px;width:100%;font-size:16px;margin:4px 0" });
+  const pw = el("input", { type: "password", placeholder: "Mot de passe (8 caractères min.)", autocomplete: mode === "signup" ? "new-password" : "current-password", style: "padding:8px;width:100%;font-size:16px;margin:4px 0" });
+  const msg = el("p", { style: "color:#c0392b;min-height:1.2em;margin:6px 0" });
+  const m = modal(mode === "signup" ? "Créer mon compte" : "Connexion",
+    el("p", {}, mode === "signup" ? "Choisis un e-mail et un mot de passe. Ils te serviront à te connecter sur tous tes appareils." : "Connecte-toi avec ton e-mail et ton mot de passe."),
+    email, pw, msg);
+  const go = async () => {
+    msg.textContent = "";
+    const e = email.value.trim(), p = pw.value;
+    if (!e || !p) { msg.textContent = "Remplis l'e-mail et le mot de passe."; return; }
+    if (mode === "signup" && p.length < 8) { msg.textContent = "Mot de passe trop court (8 caractères minimum)."; return; }
+    try {
+      if (mode === "signup") {
+        const { data, error } = await sb.auth.signUp({ email: e, password: p, options: { emailRedirectTo: location.origin + location.pathname } });
+        if (error) throw error;
+        if (!data.session) { m.remove(); toast("Compte créé. Confirme ton e-mail avec le lien reçu, puis connecte-toi.", 9000); return; }
+        m.remove(); toast("Compte créé et connecté ✔");
+      } else {
+        const { error } = await sb.auth.signInWithPassword({ email: e, password: p });
+        if (error) throw error;
+        m.remove(); toast("Connecté ✔");
+      }
+    } catch (err) { msg.textContent = authMsg(err); }
+  };
+  pw.addEventListener("keydown", ev => { if (ev.key === "Enter") go(); });
+  m.querySelector(".box").append(
+    el("p", {}, el("button", { class: "btn", onclick: go }, mode === "signup" ? "Créer mon compte" : "Se connecter")),
+    el("p", {}, mode === "signup"
+      ? el("a", { href: "#", onclick: ev => { ev.preventDefault(); m.remove(); openLogin("login"); } }, "J'ai déjà un compte")
+      : el("a", { href: "#", onclick: ev => { ev.preventDefault(); m.remove(); openLogin("signup"); } }, "Créer un compte")),
+    el("p", { style: "font-size:13px" },
+      el("a", { href: "#", onclick: async ev => {
+        ev.preventDefault();
+        if (!email.value.trim()) { msg.textContent = "Entre d'abord ton e-mail."; return; }
+        const { error } = await sb.auth.resetPasswordForEmail(email.value.trim(), { redirectTo: location.origin + location.pathname });
+        if (error) msg.textContent = authMsg(error); else { msg.style.color = "#2f9e44"; msg.textContent = "E-mail envoyé : ouvre le lien pour choisir un nouveau mot de passe."; }
+      } }, "Mot de passe oublié ?"), " · ",
+      el("a", { href: "#", onclick: async ev => {
+        ev.preventDefault();
+        if (!email.value.trim()) { msg.textContent = "Entre d'abord ton e-mail."; return; }
+        const { error } = await sb.auth.signInWithOtp({ email: email.value.trim(), options: { emailRedirectTo: location.origin + location.pathname } });
+        if (error) msg.textContent = authMsg(error); else { msg.style.color = "#2f9e44"; msg.textContent = "Lien de connexion envoyé par e-mail."; }
+      } }, "Recevoir un lien de connexion")));
+}
+function openNewPassword() {
+  const pw = el("input", { type: "password", placeholder: "Nouveau mot de passe (8 caractères min.)", autocomplete: "new-password", style: "padding:8px;width:100%;font-size:16px" });
+  const msg = el("p", { style: "color:#c0392b;min-height:1.2em" });
+  const m = modal("Nouveau mot de passe", pw, msg, el("p", {}, el("button", { class: "btn", onclick: async () => {
+    if (pw.value.length < 8) { msg.textContent = "8 caractères minimum."; return; }
+    const { error } = await sb.auth.updateUser({ password: pw.value });
+    if (error) msg.textContent = authMsg(error); else { m.remove(); toast("Mot de passe mis à jour ✔"); }
+  } }, "Enregistrer")));
+}
 
 /* ========================= Démarrage ========================= */
 loadLocal();
