@@ -1,0 +1,830 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>My Hiking World</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2f9e44">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="My Hiking World">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="icon" href="logo-192.png" type="image/png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="leaflet.css">
+<link rel="stylesheet" href="MarkerCluster.css">
+<link rel="stylesheet" href="MarkerCluster.Default.css">
+<style>
+:root{--green:#2f9e44;--dark:#1b5e2b;--gold:#f1c40f;--blue:#2f7fd8;--line:#dde3dd;--bg:#f5f7f5}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#1d2a1f;background:var(--bg)}
+body{display:flex;flex-direction:column;height:100dvh}
+header{background:var(--dark);color:#fff;padding:6px 10px;padding-top:max(6px,env(safe-area-inset-top));display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center}
+header .brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:16px;margin-right:4px}
+header .brand img{width:28px;height:28px;border-radius:6px}
+header button,header select,header input{font:inherit;font-size:14px;border-radius:8px;border:1px solid transparent;padding:6px 10px}
+header button,header select{background:#fff;color:#1d2a1f;cursor:pointer}
+header button:hover{background:#e7f4ea}
+header input{background:#fff;width:150px}
+.searchbox{position:relative}
+.results{position:absolute;top:100%;left:0;z-index:2000;background:#fff;color:#1d2a1f;border:1px solid var(--line);border-radius:8px;min-width:260px;max-width:80vw;max-height:50vh;overflow:auto;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+.results div{padding:8px 10px;cursor:pointer;border-bottom:1px solid #eee;font-size:14px}
+.results div:hover{background:#e7f4ea}
+.results small{color:#667}
+#status{font-size:12px;opacity:.9;margin-left:auto}
+#syncBadge{font-size:12px;background:rgba(255,255,255,.18);padding:4px 8px;border-radius:999px;cursor:pointer}
+main{flex:1;display:flex;min-height:0;position:relative}
+#map{flex:1;min-width:0}
+#panel{width:320px;background:#fff;border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+#panel .top{padding:8px 10px;border-bottom:1px solid var(--line);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+#panel .top select{font:inherit;font-size:13px;padding:4px;border-radius:6px;border:1px solid var(--line)}
+#count{font-size:13px;color:#566}
+#list{overflow:auto;flex:1}
+#list .it{padding:9px 12px;border-bottom:1px solid #eef1ee;cursor:pointer;display:flex;gap:8px;align-items:center}
+#list .it:hover{background:#eef7f0}
+#list .dot{width:12px;height:12px;border-radius:50%;flex:none;border:2px solid #fff;box-shadow:0 0 0 1px #0004}
+#list .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#list .al{color:#566;font-size:13px;flex:none}
+#listToggle{display:none}
+.pin{width:22px;height:22px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);border:2px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center}
+.pin span{transform:rotate(45deg);color:#fff;font-size:11px;line-height:1}
+.leaflet-popup-content{margin:10px 12px;width:290px!important;max-width:78vw}
+.pp h3{margin:0 0 2px;font-size:17px}
+.pp .meta{color:#566;font-size:13px;margin-bottom:6px}
+.pp label{font-size:13px;display:block;margin:6px 0 2px}
+.pp input[type=text],.pp input[type=url],.pp input[type=date],.pp input[type=number],.pp textarea{width:100%;font:inherit;font-size:14px;padding:5px;border:1px solid var(--line);border-radius:6px}
+.pp textarea{min-height:52px;resize:vertical}
+.pp .row{display:flex;gap:6px}
+.pp .row>*{flex:1}
+.pp .visit{border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin:6px 0;font-size:13px;background:#fafcfa}
+.pp .visit .h{display:flex;justify-content:space-between;gap:6px}
+.pp .visit img{height:54px;width:54px;object-fit:cover;border-radius:5px;margin:4px 4px 0 0;cursor:pointer}
+.btn{background:var(--green);color:#fff;border:0;border-radius:8px;padding:8px 12px;font:inherit;font-size:14px;cursor:pointer}
+.btn.sec{background:#e9eee9;color:#1d2a1f}
+.btn.red{background:#c0392b}
+.btn.small{padding:3px 8px;font-size:12px}
+.pp .actions{display:flex;gap:6px;margin-top:8px}
+.pp hr{border:0;border-top:1px solid var(--line);margin:8px 0}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:3000;display:flex;align-items:center;justify-content:center;padding:12px}
+.modal .box{background:#fff;border-radius:12px;max-width:760px;width:100%;max-height:90vh;overflow:auto;padding:16px}
+.modal h2{margin:0 0 10px;font-size:19px}
+.modal .close{float:right}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
+.grid figure{margin:0;cursor:pointer}
+.grid img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;display:block}
+.grid figcaption{font-size:11px;color:#566;margin-top:2px}
+.stat-row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.stat{flex:1;min-width:120px;background:#eef7f0;border-radius:10px;padding:10px;text-align:center}
+.stat b{display:block;font-size:26px;color:var(--dark)}
+.stat small{color:#566}
+table{border-collapse:collapse;width:100%;font-size:14px}
+td,th{border-bottom:1px solid #eee;padding:5px 6px;text-align:left}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:10px;z-index:4000;display:none;max-width:90vw;font-size:14px}
+#lightbox{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:3500;display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px}
+#lightbox img{max-width:96vw;max-height:80vh}
+.legend{background:#fff;padding:6px 8px;border-radius:8px;font-size:12px;box-shadow:0 1px 5px rgba(0,0,0,.3);line-height:1.5}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px}
+@media (max-width:760px){
+ header{padding:4px 8px;gap:4px 6px} header button,header select,header input{padding:4px 8px;font-size:13px} header .brand{font-size:14px}
+ header input{width:120px}
+ #panel{position:absolute;left:0;right:0;bottom:0;width:auto;height:46%;z-index:1100;border-left:0;border-top:2px solid var(--line);border-radius:14px 14px 0 0;box-shadow:0 -4px 16px rgba(0,0,0,.2);transform:translateY(100%);transition:transform .2s}
+ #panel.open{transform:none}
+ #listToggle{display:inline-block}
+ #status{width:100%;margin-left:0}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><img src="logo-192.png" alt=""> My Hiking World</div>
+  <div class="searchbox"><input id="qCity" type="search" placeholder="Ville…" autocomplete="off"><div class="results" id="rCity" hidden></div></div>
+  <div class="searchbox"><input id="qPeak" type="search" placeholder="Sommet…" autocomplete="off"><div class="results" id="rPeak" hidden></div></div>
+  <select id="filter" title="Filtre">
+    <option value="all">Tous les points</option>
+    <option value="done">Réalisés</option>
+    <option value="todo">À faire</option>
+    <option value="prio">Prioritaires</option>
+  </select>
+  <button id="bStats">Statistiques</button>
+  <button id="bGallery">Galerie</button>
+  <button id="bData">Données</button>
+  <button id="bAccount">Compte</button>
+  <button id="listToggle">Liste</button>
+  <span id="syncBadge" title="État de la synchronisation">Local</span>
+  <span id="status"></span>
+</header>
+<main>
+  <div id="map"></div>
+  <aside id="panel">
+    <div class="top">
+      <span id="count">0</span>
+      <select id="sort" title="Tri">
+        <option value="desc">Altitude ↓</option>
+        <option value="asc">Altitude ↑</option>
+        <option value="diff">Difficulté ↑</option>
+      </select>
+    </div>
+    <div id="list"></div>
+  </aside>
+</main>
+<div id="toast"></div>
+<div id="lightbox"></div>
+<input type="file" id="importFile" accept="application/json,.json" hidden>
+
+<script src="leaflet.js"></script>
+<script src="leaflet.markercluster.js"></script>
+<script src="supabase.js"></script>
+<script src="config.js"></script>
+<script>
+"use strict";
+/* ========================= Outils ========================= */
+const $ = s => document.querySelector(s);
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const k in (attrs || {})) {
+    const v = attrs[k];
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (v === true) e.setAttribute(k, "");
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const c of kids.flat()) if (c != null) e.append(c.nodeType ? c : document.createTextNode(c));
+  return e;
+}
+let toastTimer;
+function toast(msg, ms = 3500) {
+  const t = $("#toast"); t.textContent = msg; t.style.display = "block";
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.style.display = "none", ms);
+}
+function parseEle(v) {
+  if (v == null || v === "") return null;
+  const n = parseFloat(String(v).replace(",", ".").replace(/[^\d.\-]/g, ""));
+  return isFinite(n) ? Math.round(n) : null;
+}
+const SAC = {
+  hiking: [1, "T1 · Randonnée"], mountain_hiking: [2, "T2 · Randonnée en montagne"],
+  demanding_mountain_hiking: [3, "T3 · Randonnée en montagne exigeante"],
+  alpine_hiking: [4, "T4 · Randonnée alpine"], demanding_alpine_hiking: [5, "T5 · Randonnée alpine exigeante"],
+  difficult_alpine_hiking: [6, "T6 · Randonnée alpine difficile"]
+};
+const TYPE_LABEL = { peak: "Sommet", pass: "Col", hut: "Refuge" };
+function safeUrl(u) { try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.href : null; } catch { return null; } }
+function download(name, text, mime) {
+  const a = el("a", { href: URL.createObjectURL(new Blob([text], { type: mime })), download: name });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+/* ========================= Données ========================= */
+/* Format V3 : { version:3, updatedAt, peaks:{ [id]: {id,name,ele,type,lat,lon,sac,priority,visits:[{id,date,rating,comment,photos[],link}]} } }
+   Les anciennes clés randoPeaksV1 / randoPeaksV2 ne sont JAMAIS modifiées ni supprimées. */
+const KEY = "randoPeaksV3", META = "randoMetaV3";
+let state = { version: 3, updatedAt: null, peaks: {} };
+let meta = { lastSyncedAt: null, dirty: false };
+
+function normVisit(v) {
+  v = v || {};
+  let rating = v.rating ?? v.note ?? v.score ?? null;
+  rating = (rating === "" || rating == null || isNaN(+rating)) ? null : Math.max(0, Math.min(10, +rating));
+  return {
+    id: v.id ? String(v.id) : uid(),
+    date: String(v.date ?? v.d ?? "").slice(0, 10),
+    rating,
+    comment: String(v.comment ?? v.commentaire ?? v.text ?? ""),
+    photos: Array.isArray(v.photos ?? v.images) ? (v.photos ?? v.images).filter(x => typeof x === "string") : [],
+    link: String(v.link ?? v.url ?? v.strava ?? "")
+  };
+}
+function normPeak(k, p) {
+  p = p || {};
+  const id = String(p.id ?? k).replace(/^node\//, "");
+  let visits = Array.isArray(p.visits) ? p.visits.map(normVisit) : [];
+  if (!visits.length && (p.done === true || p.realise === true)) visits = [normVisit({ date: p.date })];
+  const lat = parseFloat(p.lat ?? p.latitude), lon = parseFloat(p.lon ?? p.lng ?? p.longitude);
+  return {
+    id, name: p.name ? String(p.name) : "", ele: parseEle(p.ele ?? p.alt ?? p.altitude),
+    type: p.type || "peak", lat: isFinite(lat) ? lat : null, lon: isFinite(lon) ? lon : null,
+    sac: p.sac || p.sac_scale || null,
+    priority: !!(p.priority ?? p.prio ?? p.star ?? p.favorite), visits
+  };
+}
+/* Accepte : état V3, export V3 (enveloppe), ou ancienne table { id: {...} } (V1/V2). */
+function normalizeAny(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  if (raw.data && typeof raw.data === "object") raw = raw.data;
+  let map = raw.peaks && typeof raw.peaks === "object" ? raw.peaks : raw;
+  const out = { version: 3, updatedAt: raw.updatedAt || null, peaks: {} };
+  const entries = Array.isArray(map) ? map.map(p => [p && p.id, p]) : Object.entries(map);
+  for (const [k, p] of entries) {
+    if (!p || typeof p !== "object" || k == null) continue;
+    if (["version", "updatedAt", "app", "exportedAt"].includes(k)) continue;
+    const np = normPeak(k, p);
+    out.peaks[np.id] = np;
+  }
+  return out;
+}
+const isEmptyState = s => !Object.values(s.peaks).some(p => p.priority || p.visits.length);
+function loadLocal() {
+  try { meta = Object.assign(meta, JSON.parse(localStorage.getItem(META) || "{}")); } catch {}
+  let raw = localStorage.getItem(KEY);
+  if (raw) { try { const s = normalizeAny(JSON.parse(raw)); if (s) { s.updatedAt = JSON.parse(raw).updatedAt || null; state = s; return; } } catch (e) { console.error(e); } }
+  // Première ouverture : migration depuis V2 puis V1 (copie, sans toucher aux anciennes données)
+  for (const k of ["randoPeaksV2", "randoPeaksV1"]) {
+    const r = localStorage.getItem(k);
+    if (!r) continue;
+    try {
+      const s = normalizeAny(JSON.parse(r));
+      if (s && Object.keys(s.peaks).length) {
+        state = s; state.updatedAt = new Date().toISOString(); meta.dirty = true;
+        persist(); toast("Anciennes données (" + k + ") reprises : " + Object.keys(s.peaks).length + " éléments.");
+        return;
+      }
+    } catch (e) { console.error("migration", k, e); }
+  }
+}
+function persist() {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(state));
+    localStorage.setItem(META, JSON.stringify(meta));
+    return true;
+  } catch (e) {
+    toast("⚠ Espace de stockage plein sur cet appareil : fais un export (Données → Exporter) et réduis les photos.", 8000);
+    return false;
+  }
+}
+function backupLocal(reason) {
+  try {
+    const k = "randoBackup-" + new Date().toISOString().replace(/[:.]/g, "-") + "-" + reason;
+    localStorage.setItem(k, JSON.stringify(state));
+    const all = Object.keys(localStorage).filter(x => x.startsWith("randoBackup-")).sort();
+    while (all.length > 3) localStorage.removeItem(all.shift());
+  } catch { /* quota : on continue, l'utilisateur a été prévenu par la confirmation */ }
+}
+function mutate() {
+  state.updatedAt = new Date().toISOString(); meta.dirty = true;
+  persist(); refreshAll(); scheduleSync();
+}
+const getRec = id => state.peaks[id];
+const isDone = id => !!(getRec(id) && getRec(id).visits.length);
+const isPrio = id => !!(getRec(id) && getRec(id).priority);
+function ensureRec(base) {
+  let r = state.peaks[base.id];
+  if (!r) r = state.peaks[base.id] = normPeak(base.id, { id: base.id });
+  // compléter les infos de lieu (corrige aussi les stats par altitude)
+  for (const f of ["name", "ele", "type", "lat", "lon", "sac"]) if (base[f] != null && base[f] !== "" && (r[f] == null || r[f] === "")) r[f] = base[f];
+  return r;
+}
+function cleanupRec(id) {
+  const r = state.peaks[id];
+  if (r && !r.priority && !r.visits.length) delete state.peaks[id];
+}
+
+/* ========================= Carte ========================= */
+const map = L.map("map", { zoomControl: true }).setView([45.9, 6.13], 11);
+const osm = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" });
+const sat = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, attribution: "Imagery © Esri" });
+const satLabels = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19 });
+const satGroup = L.layerGroup([sat, satLabels]);
+osm.addTo(map);
+L.control.layers({ "Plan": osm, "Satellite": satGroup }, null, { position: "topright" }).addTo(map);
+L.control.scale({ metric: true, imperial: false }).addTo(map);
+const legend = L.control({ position: "bottomleft" });
+legend.onAdd = () => { const d = L.DomUtil.create("div", "legend"); d.innerHTML = '<i style="background:#2f7fd8"></i>À faire<br><i style="background:#2f9e44"></i>Réalisé<br><i style="background:#f1c40f"></i>Prioritaire'; return d; };
+legend.addTo(map);
+
+const cluster = L.markerClusterGroup({ showCoverageOnHover: false, maxClusterRadius: 45 });
+map.addLayer(cluster);
+
+const peaks = new Map();     // id -> infos issues d'OSM ou de nos données
+const markers = new Map();   // id -> marker Leaflet
+let openId = null;           // sommet dont la fiche est ouverte
+
+function colorOf(id) { return isPrio(id) ? "#f1c40f" : isDone(id) ? "#2f9e44" : "#2f7fd8"; } // priorité > réalisé > à faire
+function iconFor(p) {
+  const sym = p.type === "pass" ? "⇄" : p.type === "hut" ? "⌂" : (isPrio(p.id) ? "★" : "");
+  return L.divIcon({ className: "", iconSize: [22, 22], iconAnchor: [11, 22], popupAnchor: [0, -22],
+    html: '<div class="pin" style="background:' + colorOf(p.id) + '"><span>' + sym + '</span></div>' });
+}
+function passFilter(id) {
+  const f = $("#filter").value;
+  return f === "all" || (f === "done" && isDone(id)) || (f === "todo" && !isDone(id)) || (f === "prio" && isPrio(id));
+}
+function upsertPeak(p) {
+  const old = peaks.get(p.id);
+  peaks.set(p.id, Object.assign(old || {}, p));
+  p = peaks.get(p.id);
+  // si déjà enregistré chez nous, compléter ses métadonnées
+  if (state.peaks[p.id]) {
+    const r = state.peaks[p.id]; let ch = false;
+    for (const f of ["name", "ele", "type", "lat", "lon", "sac"]) if (p[f] != null && p[f] !== "" && r[f] !== p[f] && (r[f] == null || r[f] === "")) { r[f] = p[f]; ch = true; }
+    if (ch) { persist(); }
+  }
+  let m = markers.get(p.id);
+  if (!m) {
+    m = L.marker([p.lat, p.lon], { icon: iconFor(p), title: p.name });
+    m.bindPopup(() => buildPopup(p.id), { autoPanPadding: [30, 60] });
+    m.on("popupopen", () => { openId = p.id; });
+    m.on("popupclose", () => { if (openId === p.id) openId = null; });
+    markers.set(p.id, m);
+    if (passFilter(p.id)) cluster.addLayer(m);
+  } else {
+    m.setIcon(iconFor(p));
+  }
+  return m;
+}
+function restyleMarkers() {
+  for (const [id, m] of markers) {
+    const p = peaks.get(id); if (!p) continue;
+    m.setIcon(iconFor(p));
+    const show = passFilter(id) || id === openId;
+    const on = cluster.hasLayer(m);
+    if (show && !on) cluster.addLayer(m);
+    else if (!show && on) cluster.removeLayer(m);
+  }
+}
+function pruneMarkers() { // limite la mémoire : on retire les marqueurs lointains (jamais la fiche ouverte ni nos sommets enregistrés)
+  if (markers.size < 3000) return;
+  const b = map.getBounds().pad(2);
+  for (const [id, m] of markers) {
+    if (id === openId || state.peaks[id]) continue;
+    if (!b.contains(m.getLatLng())) { cluster.removeLayer(m); markers.delete(id); }
+  }
+}
+
+/* ========================= Données OpenStreetMap (Overpass) =========================
+   La carte est découpée en cases de 0,25° ; chaque case est téléchargée une seule fois puis gardée
+   dans l'appareil (IndexedDB) : la 2e visite est instantanée et fonctionne hors ligne. */
+const OVERPASS = ["https://maps.vk.com/osm/tools/overpass/api/interpreter", "https://overpass.private.coffee/api/interpreter", "https://overpass-api.de/api/interpreter"];
+function tagsToPeak(e) {
+  const t = e.tags || {};
+  if (!t.name) return null;
+  const type = t.natural === "peak" ? "peak" : t.mountain_pass === "yes" ? "pass" : t.tourism === "alpine_hut" ? "hut" : null;
+  if (!type) return null;
+  return { id: String(e.id), name: t.name, ele: parseEle(t.ele), type, lat: e.lat, lon: e.lon, sac: t.sac_scale || null };
+}
+/* Interroge les serveurs EN PARALLÈLE : la première réponse valide gagne, les autres sont annulées. */
+function overpass(query, signal, perTryMs = 45000) {
+  return new Promise((resolve, reject) => {
+    let left = OVERPASS.length, lastErr, done = false;
+    const ctls = OVERPASS.map(() => new AbortController());
+    const finish = (fn, v) => { if (done) return; done = true; ctls.forEach(c => c.abort()); fn(v); };
+    if (signal) { if (signal.aborted) return reject(new DOMException("Aborted", "AbortError")); signal.addEventListener("abort", () => finish(reject, new DOMException("Aborted", "AbortError"))); }
+    OVERPASS.forEach(async (url, k) => {
+      const timer = setTimeout(() => ctls[k].abort(), perTryMs);
+      try {
+        const r = await fetch(url, { method: "POST", body: "data=" + encodeURIComponent(query), headers: { "Content-Type": "application/x-www-form-urlencoded" }, signal: ctls[k].signal });
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        const j = JSON.parse(await r.text());
+        if (!j || !Array.isArray(j.elements)) throw new Error("réponse invalide");
+        finish(resolve, j.elements);
+      } catch (e) { lastErr = e; if (--left === 0) finish(reject, lastErr); }
+      finally { clearTimeout(timer); }
+    });
+  });
+}
+/* --- cache local --- */
+let idb = null;
+const idbReady = new Promise(res => {
+  try {
+    const r = indexedDB.open("mhw", 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore("peaks", { keyPath: "id" }); r.result.createObjectStore("cells", { keyPath: "key" }); };
+    r.onsuccess = () => { idb = r.result; res(); }; r.onerror = () => res();
+  } catch { res(); }
+});
+const idbAll = store => new Promise(res => { if (!idb) return res([]); try { const q = idb.transaction(store).objectStore(store).getAll(); q.onsuccess = () => res(q.result); q.onerror = () => res([]); } catch { res([]); } });
+const idbPut = (store, items) => new Promise(res => { if (!idb || !items.length) return res(); try { const tx = idb.transaction(store, "readwrite"), os = tx.objectStore(store); items.forEach(x => os.put(x)); tx.oncomplete = tx.onerror = tx.onabort = () => res(); } catch { res(); } });
+
+const CELL = 0.25, CELL_TTL = 30 * 864e5;
+const doneCells = new Set(), queued = new Set(), failCount = new Map();
+let queue = [], active = 0, gen = 0, fetchTimer = null, retryTimer = null;
+function cellsFor(b) {
+  const out = [], c = b.getCenter();
+  for (let i = Math.floor(b.getSouth() / CELL); i <= Math.floor(b.getNorth() / CELL); i++)
+    for (let j = Math.floor(b.getWest() / CELL); j <= Math.floor(b.getEast() / CELL); j++)
+      out.push({ i, j, key: i + "_" + j, d: Math.hypot((i + .5) * CELL - c.lat, (j + .5) * CELL - c.lng) });
+  return out.sort((a, b) => a.d - b.d).slice(0, 12);
+}
+function showCachedInView() {
+  const b = map.getBounds().pad(0.3);
+  for (const p of peaks.values()) if (p.lat != null && b.contains([p.lat, p.lon]) && !markers.has(p.id)) upsertPeak(p);
+}
+function scheduleFetch() { clearTimeout(fetchTimer); fetchTimer = setTimeout(loadView, 350); }
+function loadView() {
+  if (map.getZoom() < 10) { $("#status").textContent = "Zoomez (niveau ≥ 10) pour charger les points"; renderList(); return; }
+  showCachedInView(); renderList();
+  const need = cellsFor(map.getBounds()).filter(c => !doneCells.has(c.key) && (failCount.get(c.key) || 0) < 4);
+  queue = need.filter(c => !queued.has(c.key)); // les cases en cours ne sont pas relancées
+  updateLoadStatus(); pump();
+}
+function updateLoadStatus() {
+  const left = queue.length + active;
+  const failing = !left && cellsFor(map.getBounds()).some(c => !doneCells.has(c.key) && failCount.has(c.key));
+  $("#status").textContent = left ? "Chargement des points… (" + left + " zone" + (left > 1 ? "s" : "") + ")"
+    : failing ? "Serveurs OpenStreetMap lents ou indisponibles : nouvel essai automatique…" : "";
+}
+function pump() {
+  while (active < 2 && queue.length) {
+    const c = queue.shift(); queued.add(c.key); active++;
+    fetchCell(c).finally(() => { active--; queued.delete(c.key); updateLoadStatus(); pump(); });
+  }
+}
+async function fetchCell(c) {
+  const bb = [c.i * CELL, c.j * CELL, (c.i + 1) * CELL, (c.j + 1) * CELL].map(x => x.toFixed(4)).join(",");
+  const q = `[out:json][timeout:40];(node["natural"="peak"]["name"](${bb});node["mountain_pass"="yes"]["name"](${bb});node["tourism"="alpine_hut"]["name"](${bb}););out body 2500;`;
+  try {
+    const els = await overpass(q);
+    const list = els.map(tagsToPeak).filter(Boolean);
+    list.forEach(p => peaks.set(p.id, Object.assign(peaks.get(p.id) || {}, p)));
+    doneCells.add(c.key); failCount.delete(c.key);
+    idbPut("peaks", list); idbPut("cells", [{ key: c.key, ts: Date.now() }]);
+    showCachedInView(); pruneMarkers(); renderList();
+    list.forEach(p => { if (state.peaks[p.id]) upsertPeak(p); });
+  } catch (e) {
+    failCount.set(c.key, (failCount.get(c.key) || 0) + 1);
+    $("#status").textContent = "Serveurs OpenStreetMap lents ou indisponibles : nouvel essai automatique…";
+    clearTimeout(retryTimer); retryTimer = setTimeout(loadView, 6000 * (failCount.get(c.key) || 1));
+  }
+}
+map.on("moveend", scheduleFetch);
+async function initCache() {
+  await idbReady;
+  const [ps, cs] = await Promise.all([idbAll("peaks"), idbAll("cells")]);
+  for (const p of ps) if (!peaks.has(p.id)) peaks.set(p.id, p);
+  for (const c of cs) if (Date.now() - c.ts < CELL_TTL) doneCells.add(c.key);
+}
+
+/* ========================= Fiche (popup) ========================= */
+function compressImage(file, maxSide = 1280, q = 0.72) {
+  return new Promise((res, rej) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, maxSide / Math.max(img.width, img.height));
+      const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url); res(c.toDataURL("image/jpeg", q));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("Image illisible")); };
+    img.src = url;
+  });
+}
+function peakInfo(id) { return peaks.get(id) || state.peaks[id]; }
+function buildPopup(id) {
+  const p = peakInfo(id); const r = getRec(id);
+  const root = el("div", { class: "pp" });
+  const sac = p.sac && SAC[p.sac] ? SAC[p.sac][1] : "non renseignée";
+  root.append(el("h3", {}, p.name || "(sans nom)"),
+    el("div", { class: "meta" }, (TYPE_LABEL[p.type] || "Point") + " · " + (p.ele != null ? p.ele + " m" : "altitude inconnue") + " · difficulté : " + sac));
+  const prio = el("input", { type: "checkbox", id: "pp-prio" }); prio.checked = !!(r && r.priority);
+  root.append(el("label", {}, prio, " ★ Sommet prioritaire"));
+  // historique
+  root.append(el("hr"), el("b", {}, "Visites (" + (r ? r.visits.length : 0) + ")"));
+  const sorted = r ? [...r.visits].sort((a, b) => (b.date || "").localeCompare(a.date || "")) : [];
+  if (!sorted.length) root.append(el("div", { class: "meta" }, "Aucune visite enregistrée."));
+  for (const v of sorted) {
+    const box = el("div", { class: "visit" });
+    const link = v.link && safeUrl(v.link);
+    box.append(el("div", { class: "h" },
+      el("span", {}, (v.date || "date inconnue") + (v.rating != null ? " · " + v.rating + "/10" : "")),
+      el("button", { class: "btn red small", type: "button", onclick: () => {
+        if (!confirm("Supprimer cette visite ?")) return;
+        r.visits = r.visits.filter(x => x.id !== v.id); cleanupRec(id); mutate(); setTimeout(() => rePopup(id), 0);
+      } }, "Supprimer")));
+    if (v.comment) box.append(el("div", {}, v.comment));
+    if (link) box.append(el("div", {}, el("a", { href: link, target: "_blank", rel: "noopener noreferrer" }, "🔗 Activité / itinéraire")));
+    else if (v.link) box.append(el("div", { class: "meta" }, v.link));
+    const ph = el("div", {});
+    for (const src of v.photos) ph.append(el("img", { src, alt: "photo", onclick: () => openLightbox(src, id) }));
+    box.append(ph); root.append(box);
+  }
+  // nouvelle visite
+  root.append(el("hr"), el("b", {}, "Ajouter une visite"));
+  const date = el("input", { type: "date" }), rating = el("input", { type: "number", min: 0, max: 10, step: 0.5, placeholder: "/10" });
+  const comment = el("textarea", { placeholder: "Commentaire…" }), link = el("input", { type: "url", placeholder: "https://www.strava.com/activities/…" });
+  const files = el("input", { type: "file", accept: "image/*", multiple: true });
+  const thumbs = el("div", {}); let staged = [];
+  files.addEventListener("change", async () => {
+    for (const f of files.files) {
+      try { const d = await compressImage(f); staged.push(d); thumbs.append(el("img", { src: d, style: "height:44px;width:44px;object-fit:cover;border-radius:5px;margin:3px 3px 0 0" })); }
+      catch { toast("Photo illisible : " + f.name); }
+    }
+    files.value = "";
+  });
+  root.append(el("div", { class: "row" }, el("div", {}, el("label", {}, "Date"), date), el("div", {}, el("label", {}, "Note /10"), rating)),
+    el("label", {}, "Commentaire"), comment, el("label", {}, "Lien Strava / itinéraire"), link, el("label", {}, "Photos"), files, thumbs);
+  const save = el("button", { class: "btn", type: "button", onclick: () => {
+    const wantsVisit = date.value || comment.value.trim() || link.value.trim() || staged.length || rating.value !== "";
+    if (link.value.trim() && !safeUrl(link.value.trim())) { toast("Le lien doit commencer par http:// ou https://"); return; }
+    if (wantsVisit && !date.value) { toast("Indique la date de la visite."); return; }
+    const rec = ensureRec(p);
+    rec.priority = prio.checked;
+    if (wantsVisit) rec.visits.push(normVisit({ date: date.value, rating: rating.value, comment: comment.value.trim(), link: link.value.trim(), photos: staged }));
+    cleanupRec(id); mutate(); setTimeout(() => rePopup(id), 0); toast("Enregistré ✔");
+  } }, "Sauvegarder");
+  root.append(el("div", { class: "actions" }, save));
+  return root;
+}
+function rePopup(id) { const m = markers.get(id); if (m && m.getPopup()) m.getPopup().setContent(buildPopup(id)); }
+
+function openPeak(id, zoom) {
+  const p = peakInfo(id); if (!p || p.lat == null) return;
+  upsertPeak({ id, name: p.name, ele: p.ele, type: p.type, lat: p.lat, lon: p.lon, sac: p.sac });
+  const m = markers.get(id);
+  if (!cluster.hasLayer(m)) cluster.addLayer(m);
+  map.setView([p.lat, p.lon], Math.max(map.getZoom(), zoom || 13));
+  setTimeout(() => cluster.zoomToShowLayer(m, () => m.openPopup()), 250);
+  $("#panel").classList.remove("open");
+}
+
+/* ========================= Liste ========================= */
+function renderList() {
+  const b = map.getBounds(), sort = $("#sort").value;
+  let arr = [...peaks.values()].filter(p => b.contains([p.lat, p.lon]) && passFilter(p.id));
+  const total = arr.length;
+  const el_ = p => p.ele == null ? -1 : p.ele;
+  if (sort === "asc") arr.sort((a, c) => (a.ele == null) - (c.ele == null) || a.ele - c.ele);
+  else if (sort === "desc") arr.sort((a, c) => (a.ele == null) - (c.ele == null) || c.ele - a.ele);
+  else arr.sort((a, c) => ((a.sac && SAC[a.sac]) ? SAC[a.sac][0] : 99) - ((c.sac && SAC[c.sac]) ? SAC[c.sac][0] : 99) || el_(c) - el_(a));
+  $("#count").textContent = total + " point" + (total > 1 ? "s" : "") + (total > 30 ? " (30 affichés)" : "");
+  const list = $("#list"); list.textContent = "";
+  for (const p of arr.slice(0, 30)) {
+    list.append(el("div", { class: "it", onclick: () => openPeak(p.id) },
+      el("span", { class: "dot", style: "background:" + colorOf(p.id) }),
+      el("span", { class: "nm" }, (isPrio(p.id) ? "★ " : "") + (p.name || "(sans nom)")),
+      el("span", { class: "al" }, (p.sac && SAC[p.sac] ? "T" + SAC[p.sac][0] + " · " : "") + (p.ele != null ? p.ele + " m" : ""))));
+  }
+}
+function refreshAll() { restyleMarkers(); renderList(); updateBadge(); }
+$("#filter").addEventListener("change", refreshAll);
+$("#sort").addEventListener("change", renderList);
+$("#listToggle").addEventListener("click", () => $("#panel").classList.toggle("open"));
+
+/* ========================= Recherche ========================= */
+function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+function showResults(box, items) {
+  box.textContent = ""; box.hidden = !items.length;
+  for (const it of items) box.append(el("div", { onclick: () => { box.hidden = true; it.go(); } }, it.label, it.sub ? el("small", {}, " " + it.sub) : null));
+}
+document.addEventListener("click", e => { if (!e.target.closest(".searchbox")) { $("#rCity").hidden = true; $("#rPeak").hidden = true; } });
+$("#qCity").addEventListener("input", debounce(async e => {
+  const q = e.target.value.trim(); if (q.length < 3) return showResults($("#rCity"), []);
+  try {
+    const r = await fetch("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=fr&q=" + encodeURIComponent(q));
+    const j = await r.json();
+    showResults($("#rCity"), j.map(x => ({ label: x.display_name.split(",").slice(0, 2).join(","), sub: x.display_name.split(",").slice(-1)[0], go: () => {
+      if (x.boundingbox) map.fitBounds([[+x.boundingbox[0], +x.boundingbox[2]], [+x.boundingbox[1], +x.boundingbox[3]]], { maxZoom: 13 });
+      else map.setView([+x.lat, +x.lon], 12);
+    } })));
+  } catch { toast("Recherche de ville indisponible."); }
+}, 600));
+let peakSearchAbort;
+$("#qPeak").addEventListener("input", debounce(async e => {
+  const q = e.target.value.trim(); if (q.length < 2) return showResults($("#rPeak"), []);
+  const low = q.toLowerCase(), seen = new Set(), items = [];
+  const push = p => { if (seen.has(p.id)) return; seen.add(p.id); items.push({ label: p.name, sub: (TYPE_LABEL[p.type] || "") + (p.ele != null ? " · " + p.ele + " m" : ""), go: () => openPeak(p.id, 14) }); };
+  // 1) tout de suite : sommets déjà chargés sur la carte + sommets enregistrés
+  for (const p of [...peaks.values(), ...Object.values(state.peaks)]) if (p.name && p.lat != null && p.name.toLowerCase().includes(low)) { if (!peaks.has(p.id)) peaks.set(p.id, p); push(p); }
+  items.sort((a, b) => a.label.localeCompare(b.label, "fr"));
+  const show = extra => showResults($("#rPeak"), extra ? items.concat([{ label: extra, go() {} }]) : items);
+  show("Recherche dans la zone affichée…");
+  // 2) en complément : serveur OpenStreetMap, dans la zone affichée (peut prendre quelques secondes)
+  const b = map.getBounds(); const bb = [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()].map(x => x.toFixed(5)).join(",");
+  const re = q.replace(/[\\"^$.|?*+()\[\]{}]/g, "\\$&");
+  if (peakSearchAbort) peakSearchAbort.abort(); const ctl = peakSearchAbort = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 40000);
+  try {
+    const els = await overpass(`[out:json][timeout:30];(node["natural"="peak"]["name"~"${re}",i](${bb});node["mountain_pass"="yes"]["name"~"${re}",i](${bb});node["tourism"="alpine_hut"]["name"~"${re}",i](${bb}););out body 30;`, ctl.signal);
+    for (const x of els) { const p = tagsToPeak(x); if (p) { peaks.set(p.id, Object.assign(peaks.get(p.id) || {}, p)); push(p); } }
+    show(items.length ? null : "Aucun résultat dans la zone affichée (déplacez la carte vers la région voulue)");
+  } catch (err) {
+    if (err.name === "AbortError" && ctl !== peakSearchAbort) return;
+    show(items.length ? "(Serveur de recherche lent : seuls les points déjà chargés sont listés)" : "Aucun résultat parmi les points chargés, et le serveur de recherche ne répond pas. Réessayez dans un instant.");
+  } finally { clearTimeout(timer); }
+}, 400));
+$("#qPeak").addEventListener("keydown", e => { if (e.key === "Enter") { const f = $("#rPeak div"); if (f) f.click(); } });
+
+/* ========================= Fenêtres ========================= */
+function modal(title, ...content) {
+  const box = el("div", { class: "box" }, el("button", { class: "btn sec close", onclick: () => m.remove() }, "Fermer"), el("h2", {}, title), ...content);
+  const m = el("div", { class: "modal", onclick: e => { if (e.target === m) m.remove(); } }, box);
+  document.body.append(m); return m;
+}
+function openLightbox(src, id) {
+  const lb = $("#lightbox"); lb.textContent = ""; lb.style.display = "flex";
+  lb.append(el("img", { src }), el("div", {},
+    id ? el("button", { class: "btn", onclick: () => { lb.style.display = "none"; document.querySelectorAll(".modal").forEach(x => x.remove()); openPeak(id, 14); } }, "Voir la fiche") : null, " ",
+    el("button", { class: "btn sec", onclick: () => lb.style.display = "none" }, "Fermer")));
+}
+/* Statistiques : calculées à partir des données enregistrées (altitude mémorisée avec chaque sommet). */
+$("#bStats").addEventListener("click", () => {
+  const recs = Object.values(state.peaks).filter(r => r.visits.length);
+  const months = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
+  const body = el("div", {});
+  const render = () => {
+    body.textContent = "";
+    const minEle = +minInput.value || 0, mo = monthSel.value;
+    const allVisits = recs.flatMap(r => r.visits.map(v => ({ v, r })));
+    const unk = recs.filter(r => r.ele == null).length;
+    body.append(el("div", { class: "stat-row" },
+      stat(allVisits.length, "visites au total"), stat(recs.length, "sommets uniques réalisés"),
+      stat(recs.filter(r => r.ele != null && r.ele >= minEle).length, "réalisés ≥ " + minEle + " m")));
+    if (unk) body.append(el("div", { class: "meta" }, unk + " sommet(s) réalisé(s) sans altitude connue ne sont pas comptés ici (ouvrez la zone sur la carte pour que l'altitude soit récupérée)."));
+    body.append(el("div", { class: "stat-row" }, [1000, 2000, 3000, 4000].map(t => stat(recs.filter(r => r.ele != null && r.ele >= t).length, "> " + t + " m"))));
+    if (mo !== "") {
+      const vs = allVisits.filter(x => x.v.date && +x.v.date.slice(5, 7) === +mo + 1);
+      body.append(el("div", { class: "stat-row" }, stat(vs.length, "visites en " + months[+mo].toLowerCase()), stat(new Set(vs.map(x => x.r.id)).size, "sommets uniques ce mois")));
+    }
+    // par année + progression cumulée
+    const byYear = {}; const first = {};
+    for (const { v, r } of allVisits) {
+      const y = (v.date || "").slice(0, 4) || "?"; byYear[y] = byYear[y] || { visits: 0, uniq: new Set() };
+      byYear[y].visits++; byYear[y].uniq.add(r.id);
+      if (v.date && (!first[r.id] || v.date < first[r.id])) first[r.id] = v.date;
+    }
+    const tb = el("table", {}, el("tr", {}, el("th", {}, "Année"), el("th", {}, "Sorties"), el("th", {}, "Sommets uniques"), el("th", {}, "Cumul de sommets")));
+    for (const y of Object.keys(byYear).sort()) {
+      const cum = Object.values(first).filter(d => d.slice(0, 4) <= y).length;
+      tb.append(el("tr", {}, el("td", {}, y), el("td", {}, byYear[y].visits), el("td", {}, byYear[y].uniq.size), el("td", {}, y === "?" ? "" : cum)));
+    }
+    body.append(el("h3", {}, "Par année"), Object.keys(byYear).length ? tb : el("div", { class: "meta" }, "Pas encore de visite."));
+    const perM = Array(12).fill(0); for (const { v } of allVisits) if (v.date) perM[+v.date.slice(5, 7) - 1]++;
+    const tm = el("table", {}); perM.forEach((n, i) => tm.append(el("tr", {}, el("td", {}, months[i]), el("td", {}, n))));
+    body.append(el("h3", {}, "Sorties par mois (toutes années)"), tm);
+  };
+  const stat = (n, l) => el("div", { class: "stat" }, el("b", {}, n), el("small", {}, l));
+  const minInput = el("input", { type: "number", min: 0, step: 100, value: 2000, style: "width:90px;padding:4px" });
+  const monthSel = el("select", {}, el("option", { value: "" }, "— mois —"), months.map((m, i) => el("option", { value: i }, m)));
+  minInput.addEventListener("input", render); monthSel.addEventListener("change", render);
+  modal("Statistiques", el("div", {}, "Altitude minimale : ", minInput, " m   Mois : ", monthSel), body); render();
+});
+/* Galerie : toutes les photos, rattachées à leur sommet et à leur visite */
+$("#bGallery").addEventListener("click", () => {
+  const g = el("div", { class: "grid" }); let n = 0;
+  for (const r of Object.values(state.peaks)) for (const v of r.visits) for (const src of v.photos) {
+    n++; g.append(el("figure", { onclick: () => openLightbox(src, r.id) }, el("img", { src, loading: "lazy" }), el("figcaption", {}, (r.name || "?") + " · " + (v.date || ""))));
+  }
+  modal("Galerie (" + n + ")", n ? g : el("div", {}, "Aucune photo pour l'instant."));
+});
+/* Données : export / import */
+$("#bData").addEventListener("click", () => {
+  const m = modal("Données",
+    el("p", {}, "Tes données sont enregistrées sur cet appareil" + (sb ? " et synchronisées si tu es connecté." : ".")),
+    el("p", {}, el("button", { class: "btn", onclick: exportJSON }, "Exporter (JSON, sauvegarde complète)")),
+    el("p", {}, el("button", { class: "btn sec", onclick: () => $("#importFile").click() }, "Importer un fichier JSON")),
+    el("p", {}, el("button", { class: "btn sec", onclick: exportCSV }, "Exporter en CSV (Excel)"), " ", el("button", { class: "btn sec", onclick: exportGeo }, "Exporter en GeoJSON")));
+  m.id = "dataModal";
+});
+const stamp = () => new Date().toISOString().slice(0, 10);
+function exportJSON() { download("my-hiking-world-" + stamp() + ".json", JSON.stringify({ app: "MyHikingWorld", version: 3, exportedAt: new Date().toISOString(), data: state }), "application/json"); }
+function exportCSV() {
+  const q = s => '"' + String(s ?? "").replace(/"/g, '""') + '"';
+  const rows = [["id", "nom", "type", "altitude", "lat", "lon", "prioritaire", "date", "note", "commentaire", "lien", "nb_photos"]];
+  for (const r of Object.values(state.peaks)) {
+    if (!r.visits.length) rows.push([r.id, r.name, r.type, r.ele, r.lat, r.lon, r.priority ? 1 : 0, "", "", "", "", 0]);
+    for (const v of r.visits) rows.push([r.id, r.name, r.type, r.ele, r.lat, r.lon, r.priority ? 1 : 0, v.date, v.rating, v.comment, v.link, v.photos.length]);
+  }
+  download("my-hiking-world-" + stamp() + ".csv", "﻿" + rows.map(r => r.map(q).join(";")).join("\n"), "text/csv");
+}
+function exportGeo() {
+  const f = Object.values(state.peaks).filter(r => r.lat != null).map(r => ({ type: "Feature", geometry: { type: "Point", coordinates: [r.lon, r.lat] },
+    properties: { id: r.id, name: r.name, type: r.type, ele: r.ele, priority: r.priority, visits: r.visits.length, last_visit: r.visits.map(v => v.date).sort().pop() || null } }));
+  download("my-hiking-world-" + stamp() + ".geojson", JSON.stringify({ type: "FeatureCollection", features: f }), "application/geo+json");
+}
+$("#importFile").addEventListener("change", async e => {
+  const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+  try {
+    const s = normalizeAny(JSON.parse(await f.text()));
+    if (!s || !Object.keys(s.peaks).length) { toast("Ce fichier ne contient aucune donnée reconnue."); return; }
+    const n = Object.keys(s.peaks).length;
+    if (!confirm("Importer " + n + " éléments ? Les données actuelles de cet appareil seront REMPLACÉES (une copie de sécurité est gardée automatiquement).")) return;
+    backupLocal("avant-import"); state = s; state.updatedAt = new Date().toISOString();
+    for (const r of Object.values(state.peaks)) if (r.lat != null) peaks.set(r.id, Object.assign(peaks.get(r.id) || {}, r));
+    syncMarkersFromState(); mutate(); document.querySelectorAll(".modal").forEach(x => x.remove()); toast("Import terminé ✔");
+  } catch { toast("Fichier illisible (ce n'est pas un JSON valide)."); }
+});
+function syncMarkersFromState() {
+  for (const r of Object.values(state.peaks)) if (r.lat != null && r.lon != null) upsertPeak({ id: r.id, name: r.name, ele: r.ele, type: r.type, lat: r.lat, lon: r.lon, sac: r.sac });
+}
+
+/* ========================= Synchronisation Supabase ========================= */
+const CFG = window.RANDO_CONFIG || {};
+let sb = null, session = null, syncing = false, syncTimer = null, syncMsg = "";
+if (CFG.SUPABASE_URL && CFG.SUPABASE_KEY && window.supabase) {
+  try { sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }); }
+  catch (e) { console.error(e); }
+}
+function updateBadge() {
+  const b = $("#syncBadge");
+  if (!sb) b.textContent = "Local seulement";
+  else if (!session) b.textContent = "Non connecté";
+  else if (syncMsg) b.textContent = syncMsg;
+  else b.textContent = meta.dirty ? "☁ en attente…" : "☁ à jour";
+}
+function mergeStates(a, b) { // union : jamais de perte (priorité = OU, visites fusionnées par identifiant)
+  const out = { version: 3, updatedAt: new Date().toISOString(), peaks: {} };
+  for (const src of [a, b]) for (const [id, p] of Object.entries(src.peaks)) {
+    const o = out.peaks[id];
+    if (!o) { out.peaks[id] = JSON.parse(JSON.stringify(p)); continue; }
+    o.priority = o.priority || p.priority;
+    for (const f of ["name", "ele", "type", "lat", "lon", "sac"]) if (o[f] == null || o[f] === "") o[f] = p[f];
+    const ids = new Set(o.visits.map(v => v.id));
+    for (const v of p.visits) if (!ids.has(v.id)) o.visits.push(v);
+  }
+  return out;
+}
+function askConflict(cloudAt) {
+  return new Promise(resolve => {
+    const done = v => { m.remove(); resolve(v); };
+    const m = modal("Deux versions différentes",
+      el("p", {}, "Les données de cet appareil et celles du cloud (modifiées le " + new Date(cloudAt).toLocaleString("fr-FR") + ") ne sont pas identiques. Que veux-tu faire ?"),
+      el("p", {}, el("button", { class: "btn", onclick: () => done("merge") }, "Fusionner les deux (recommandé, rien n'est perdu)")),
+      el("p", {}, el("button", { class: "btn sec", onclick: () => done("cloud") }, "Garder le cloud (remplace cet appareil)")),
+      el("p", {}, el("button", { class: "btn sec", onclick: () => done("local") }, "Garder cet appareil (remplace le cloud)")));
+    m.querySelector(".close").onclick = () => done(null);
+  });
+}
+async function fetchCloud() {
+  const { data, error } = await sb.from("user_data").select("payload,updated_at").eq("user_id", session.user.id).maybeSingle();
+  if (error) throw error; return data;
+}
+async function pushCloud() {
+  const { data, error } = await sb.from("user_data").upsert({ user_id: session.user.id, payload: state, updated_at: new Date().toISOString() }).select("updated_at").single();
+  if (error) throw error;
+  meta.lastSyncedAt = data.updated_at; meta.dirty = false; persist();
+}
+function adoptState(s) {
+  backupLocal("avant-remplacement"); state = s; for (const r of Object.values(state.peaks)) if (r.lat != null) peaks.set(r.id, Object.assign(peaks.get(r.id) || {}, r));
+  syncMarkersFromState(); persist(); refreshAll();
+}
+async function syncNow(interactive) {
+  if (!sb || !session || syncing) return;
+  if (!navigator.onLine) { syncMsg = "☁ hors ligne"; updateBadge(); return; }
+  syncing = true; syncMsg = "☁ synchronisation…"; updateBadge();
+  try {
+    const cloud = await fetchCloud();
+    if (!cloud) {
+      if (!isEmptyState(state)) {
+        if (!interactive && !meta.confirmedFirstUpload && !confirm("Aucune donnée dans le cloud. Envoyer les données de cet appareil vers ton compte ?")) { syncMsg = "☁ non envoyé"; }
+        else { meta.confirmedFirstUpload = true; await pushCloud(); syncMsg = ""; }
+      } else syncMsg = "";
+    } else {
+      const cloudState = normalizeAny(cloud.payload) || { version: 3, peaks: {} };
+      cloudState.updatedAt = cloud.payload && cloud.payload.updatedAt || cloud.updated_at;
+      if (cloud.updated_at === meta.lastSyncedAt) { // le cloud n'a pas bougé depuis notre dernière synchro
+        if (meta.dirty) { await pushCloud(); }
+        syncMsg = "";
+      } else if (isEmptyState(state)) { adoptState(cloudState); meta.lastSyncedAt = cloud.updated_at; meta.dirty = false; persist(); syncMsg = ""; toast("Données chargées depuis le cloud ✔"); }
+      else if (!meta.dirty && meta.lastSyncedAt) { adoptState(cloudState); meta.lastSyncedAt = cloud.updated_at; persist(); syncMsg = ""; toast("Données mises à jour depuis le cloud ✔"); }
+      else {
+        const choice = await askConflict(cloud.updated_at);
+        if (!choice) { syncMsg = "☁ en attente"; }
+        else {
+          if (choice === "cloud") { adoptState(cloudState); meta.lastSyncedAt = cloud.updated_at; meta.dirty = false; persist(); }
+          else if (choice === "merge") { backupLocal("avant-fusion"); state = mergeStates(state, cloudState); syncMarkersFromState(); persist(); await pushCloud(); refreshAll(); }
+          else { backupLocal("avant-ecrasement-cloud"); await pushCloud(); }
+          syncMsg = ""; toast("Synchronisation terminée ✔");
+        }
+      }
+    }
+  } catch (e) {
+    console.error(e); syncMsg = "☁ erreur"; if (interactive) toast("Synchronisation impossible : " + (e.message || e), 7000);
+  } finally { syncing = false; updateBadge(); }
+}
+function scheduleSync() { clearTimeout(syncTimer); updateBadge(); if (sb && session) syncTimer = setTimeout(() => syncNow(false), 1500); }
+$("#syncBadge").addEventListener("click", () => { if (sb && session) syncNow(true); else $("#bAccount").click(); });
+window.addEventListener("online", () => syncNow(false));
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") syncNow(false); });
+if (sb) {
+  sb.auth.onAuthStateChange((ev, s) => {
+    session = s;
+    if (s && (ev === "INITIAL_SESSION" || ev === "SIGNED_IN")) setTimeout(() => syncNow(false), 0);
+    updateBadge();
+  });
+}
+$("#bAccount").addEventListener("click", () => {
+  if (!sb) { modal("Compte et synchronisation", el("p", {}, "La synchronisation n'est pas encore activée : il faut renseigner le fichier config.js (adresse et clé publique Supabase). En attendant, tout est enregistré sur cet appareil.")); return; }
+  if (session) {
+    const m = modal("Compte", el("p", {}, "Connecté : ", el("b", {}, session.user.email)),
+      el("p", {}, el("button", { class: "btn", onclick: () => { m.remove(); syncNow(true); } }, "Synchroniser maintenant")),
+      el("p", {}, el("button", { class: "btn sec", onclick: async () => { await sb.auth.signOut(); session = null; m.remove(); updateBadge(); toast("Déconnecté. Tes données restent sur cet appareil."); } }, "Se déconnecter")));
+  } else {
+    const email = el("input", { type: "email", placeholder: "ton@email.fr", style: "padding:8px;width:100%;font-size:16px" });
+    const m = modal("Connexion", el("p", {}, "Entre ton e-mail : tu recevras un lien de connexion (pas de mot de passe). Ouvre ce lien sur l'appareil que tu veux connecter."), email,
+      el("p", {}, el("button", { class: "btn", onclick: async () => {
+        const { error } = await sb.auth.signInWithOtp({ email: email.value.trim(), options: { emailRedirectTo: location.origin + location.pathname } });
+        if (error) toast("Erreur : " + error.message, 7000); else { m.remove(); toast("Lien envoyé ! Regarde ta boîte mail (et les spams).", 8000); }
+      } }, "Recevoir le lien")));
+  }
+});
+
+/* ========================= Démarrage ========================= */
+loadLocal();
+syncMarkersFromState();
+refreshAll();
+if (location.hash.startsWith("#access_token") || location.search.includes("code=")) setTimeout(() => { history.replaceState(null, "", location.pathname); }, 3000);
+initCache().then(loadView);
+if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(console.error);
+window.addEventListener("beforeunload", () => { if (meta.dirty) persist(); });
+</script>
+</body>
+</html>
