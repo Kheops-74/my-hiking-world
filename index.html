@@ -185,7 +185,7 @@ function download(name, text, mime) {
 /* Format V3 : { version:3, updatedAt, peaks:{ [id]: {id,name,ele,type,lat,lon,sac,priority,visits:[{id,date,rating,comment,photos[],link}]} } }
    Les anciennes clés randoPeaksV1 / randoPeaksV2 ne sont JAMAIS modifiées ni supprimées. */
 const KEY = "randoPeaksV3", META = "randoMetaV3";
-let state = { version: 3, updatedAt: null, peaks: {} };
+let state = { version: 3, updatedAt: null, peaks: {}, tracks: {} };
 let meta = { lastSyncedAt: null, dirty: false };
 
 function normVisit(v) {
@@ -198,7 +198,8 @@ function normVisit(v) {
     rating,
     comment: String(v.comment ?? v.commentaire ?? v.text ?? ""),
     photos: Array.isArray(v.photos ?? v.images) ? (v.photos ?? v.images).filter(x => typeof x === "string") : [],
-    link: String(v.link ?? v.url ?? v.strava ?? "")
+    link: String(v.link ?? v.url ?? v.strava ?? ""),
+    track: v.track ? String(v.track) : ""
   };
 }
 function normPeak(k, p) {
@@ -219,17 +220,20 @@ function normalizeAny(raw) {
   if (!raw || typeof raw !== "object") return null;
   if (raw.data && typeof raw.data === "object") raw = raw.data;
   let map = raw.peaks && typeof raw.peaks === "object" ? raw.peaks : raw;
-  const out = { version: 3, updatedAt: raw.updatedAt || null, peaks: {} };
+  const out = { version: 3, updatedAt: raw.updatedAt || null, peaks: {}, tracks: {} };
+  if (raw.peaks && raw.tracks && typeof raw.tracks === "object") for (const [tid, t] of Object.entries(raw.tracks)) {
+    if (t && Array.isArray(t.pts) && t.pts.length > 1) out.tracks[tid] = { id: String(tid), name: String(t.name || ""), date: String(t.date || ""), link: String(t.link || ""), pts: t.pts };
+  }
   const entries = Array.isArray(map) ? map.map(p => [p && p.id, p]) : Object.entries(map);
   for (const [k, p] of entries) {
     if (!p || typeof p !== "object" || k == null) continue;
-    if (["version", "updatedAt", "app", "exportedAt"].includes(k)) continue;
+    if (["version", "updatedAt", "app", "exportedAt", "tracks"].includes(k)) continue;
     const np = normPeak(k, p);
     out.peaks[np.id] = np;
   }
   return out;
 }
-const isEmptyState = s => !Object.values(s.peaks).some(p => p.priority || p.visits.length);
+const isEmptyState = s => !Object.values(s.peaks).some(p => p.priority || p.visits.length) && !Object.keys(s.tracks || {}).length;
 function loadLocal() {
   try { meta = Object.assign(meta, JSON.parse(localStorage.getItem(META) || "{}")); } catch {}
   let raw = localStorage.getItem(KEY);
@@ -292,7 +296,7 @@ const sat = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Wo
 const satLabels = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19 });
 const satGroup = L.layerGroup([sat, satLabels]);
 osm.addTo(map);
-L.control.layers({ "Plan": osm, "Satellite": satGroup }, null, { position: "topright" }).addTo(map);
+const layersCtl = L.control.layers({ "Plan": osm, "Satellite": satGroup }, null, { position: "topright" }).addTo(map);
 L.control.scale({ metric: true, imperial: false }).addTo(map);
 const legend = L.control({ position: "bottomleft" });
 legend.onAdd = () => { const d = L.DomUtil.create("div", "legend"); d.innerHTML = '<i style="background:#2f7fd8"></i>À faire<br><i style="background:#2f9e44"></i>Réalisé<br><i style="background:#f1c40f"></i>Prioritaire'; return d; };
@@ -300,6 +304,54 @@ legend.addTo(map);
 
 const cluster = L.markerClusterGroup({ showCoverageOnHover: false, maxClusterRadius: 45 });
 map.addLayer(cluster);
+/* Tracés enregistrés : simplifiés (≈10 m de tolérance, 1500 points max), affichés sur la carte, synchronisés avec le reste. */
+function simplifyTrack(pts) {
+  const P = pts.map(q => [q.lat, q.lon]);
+  let tol = 8;
+  const perp = (p, a, b) => { // distance (m) de p au segment ab
+    const k = Math.PI / 180, cx = Math.cos(a[0] * k), ax = a[1] * cx, ay = a[0], bx = b[1] * cx, by = b[0], px = p[1] * cx, py = p[0];
+    let dx = bx - ax, dy = by - ay, t = dx || dy ? ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy) : 0; t = Math.max(0, Math.min(1, t));
+    return Math.hypot(px - (ax + t * dx), py - (ay + t * dy)) * 111195;
+  };
+  const run = tol => {
+    const keep = new Uint8Array(P.length); keep[0] = keep[P.length - 1] = 1;
+    const st = [[0, P.length - 1]];
+    while (st.length) {
+      const [i, j] = st.pop(); let md = 0, mi = -1;
+      for (let k = i + 1; k < j; k++) { const d = perp(P[k], P[i], P[j]); if (d > md) { md = d; mi = k; } }
+      if (md > tol && mi > 0) { keep[mi] = 1; st.push([i, mi], [mi, j]); }
+    }
+    return P.filter((_, i) => keep[i]);
+  };
+  let out = run(tol);
+  while (out.length > 1500 && tol < 200) { tol *= 1.6; out = run(tol); }
+  return out.map(q => [+q[0].toFixed(5), +q[1].toFixed(5)]);
+}
+const tracksLayer = L.layerGroup().addTo(map); layersCtl.addOverlay(tracksLayer, "Mes tracés");
+const trackLines = new Map(); let tracksSig = "";
+function drawTracks() {
+  const sig = Object.keys(state.tracks || {}).sort().join(",");
+  if (sig === tracksSig) return; tracksSig = sig;
+  tracksLayer.clearLayers(); trackLines.clear();
+  for (const t of Object.values(state.tracks || {})) {
+    const ln = L.polyline(t.pts, { color: "#e8590c", weight: 3, opacity: .8 });
+    ln.bindPopup(() => el("div", {}, el("b", {}, t.name || "Sortie"), el("div", { class: "meta" }, t.date || ""),
+      t.link && safeUrl(t.link) ? el("a", { href: safeUrl(t.link), target: "_blank", rel: "noopener noreferrer" }, "🔗 Strava") : ""));
+    ln.addTo(tracksLayer); trackLines.set(t.id, ln);
+  }
+}
+function showTrack(tid) {
+  drawTracks();
+  if (!map.hasLayer(tracksLayer)) map.addLayer(tracksLayer);
+  const ln = trackLines.get(tid); if (!ln) return;
+  map.closePopup(); map.fitBounds(ln.getBounds(), { padding: [40, 40] }); ln.setStyle({ weight: 6, opacity: 1 }); ln.bringToFront();
+  setTimeout(() => ln.setStyle({ weight: 3, opacity: .8 }), 4000);
+}
+function gcTrack(tid) {
+  if (!tid || !state.tracks || !state.tracks[tid]) return;
+  const used = Object.values(state.peaks).some(r => r.visits.some(v => v.track === tid));
+  if (!used) delete state.tracks[tid];
+}
 
 const peaks = new Map();     // id -> infos issues d'OSM ou de nos données
 const markers = new Map();   // id -> marker Leaflet
@@ -496,8 +548,9 @@ function buildPopup(id) {
       el("span", {}, (v.date || "date inconnue") + (v.rating != null ? " · " + v.rating + "/10" : "")),
       el("button", { class: "btn red small", type: "button", onclick: () => {
         if (!confirm("Supprimer cette visite ?")) return;
-        r.visits = r.visits.filter(x => x.id !== v.id); cleanupRec(id); mutate(); setTimeout(() => rePopup(id), 0);
+        r.visits = r.visits.filter(x => x.id !== v.id); gcTrack(v.track); cleanupRec(id); mutate(); setTimeout(() => rePopup(id), 0);
       } }, "Supprimer")));
+    if (v.track && state.tracks[v.track]) box.append(el("div", {}, el("button", { class: "btn sec small", type: "button", onclick: () => showTrack(v.track) }, "🗺 Voir le tracé")));
     if (v.comment) box.append(el("div", {}, v.comment));
     if (link) box.append(el("div", {}, el("a", { href: link, target: "_blank", rel: "noopener noreferrer" }, "🔗 Activité / itinéraire")));
     else if (v.link) box.append(el("div", { class: "meta" }, v.link));
@@ -562,7 +615,7 @@ function renderList() {
       el("span", { class: "al" }, (p.sac && SAC[p.sac] ? "T" + SAC[p.sac][0] + " · " : "") + (p.ele != null ? p.ele + " m" : ""))));
   }
 }
-function refreshAll() { restyleMarkers(); renderList(); updateBadge(); }
+function refreshAll() { restyleMarkers(); renderList(); updateBadge(); drawTracks(); }
 $("#filter").addEventListener("change", refreshAll);
 $("#sort").addEventListener("change", renderList);
 try { const v = localStorage.getItem("mhwMinEle"); if (v) $("#minEle").value = v; } catch {}
@@ -731,7 +784,8 @@ function updateBadge() {
   else b.textContent = meta.dirty ? "☁ en attente…" : "☁ à jour";
 }
 function mergeStates(a, b) { // union : jamais de perte (priorité = OU, visites fusionnées par identifiant)
-  const out = { version: 3, updatedAt: new Date().toISOString(), peaks: {} };
+  const out = { version: 3, updatedAt: new Date().toISOString(), peaks: {}, tracks: {} };
+  for (const src of [a, b]) for (const [tid, t] of Object.entries(src.tracks || {})) if (!out.tracks[tid]) out.tracks[tid] = JSON.parse(JSON.stringify(t));
   for (const src of [a, b]) for (const [id, p] of Object.entries(src.peaks)) {
     const o = out.peaks[id];
     if (!o) { out.peaks[id] = JSON.parse(JSON.stringify(p)); continue; }
@@ -934,7 +988,7 @@ function nearTrack(pts, maxM) {
 }
 function openGpxImport(g) {
   if (gpxLayer) map.removeLayer(gpxLayer);
-  gpxLayer = L.polyline(g.pts.map(q => [q.lat, q.lon]), { color: "#e8590c", weight: 4, opacity: .85 }).addTo(map);
+  gpxLayer = L.polyline(g.pts.map(q => [q.lat, q.lon]), { color: "#e8590c", weight: 4, opacity: .85, dashArray: "6 6" }).addTo(map);
   map.fitBounds(gpxLayer.getBounds(), { padding: [30, 30] });
   const date = el("input", { type: "date", value: g.date });
   const link = el("input", { type: "url", placeholder: "Lien Strava (facultatif) https://www.strava.com/activities/…" });
@@ -967,8 +1021,12 @@ function openGpxImport(g) {
         if (!date.value) { toast("Indique la date."); return; }
         if (link.value.trim() && !safeUrl(link.value.trim())) { toast("Le lien doit commencer par http:// ou https://"); return; }
         if (!sel.length) { toast("Coche au moins un sommet."); return; }
-        for (const r of sel) ensureRec(r.p).visits.push(normVisit({ date: date.value, comment: note.value.trim(), link: link.value.trim() }));
-        mutate(); m.remove(); toast(sel.length + " visite(s) ajoutée(s) ✔");
+        const tid = uid();
+        state.tracks = state.tracks || {};
+        state.tracks[tid] = { id: tid, name: g.name || "Sortie", date: date.value, link: link.value.trim(), pts: simplifyTrack(g.pts) };
+        for (const r of sel) ensureRec(r.p).visits.push(normVisit({ date: date.value, comment: note.value.trim(), link: link.value.trim(), track: tid }));
+        if (gpxLayer) { map.removeLayer(gpxLayer); gpxLayer = null; }
+        mutate(); m.remove(); toast(sel.length + " visite(s) et le tracé enregistrés ✔");
       } }, "Ajouter les visites"))));
 }
 $("#bGpx").addEventListener("click", () => $("#gpxFile").click());
