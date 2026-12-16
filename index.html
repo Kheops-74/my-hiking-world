@@ -40,6 +40,8 @@ main{flex:1;display:flex;min-height:0;position:relative}
 #panel .top{padding:8px 10px;border-bottom:1px solid var(--line);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 #panel .top select{font:inherit;font-size:13px;padding:4px;border-radius:6px;border:1px solid var(--line)}
 #count{font-size:13px;color:#566}
+.geo{display:flex;gap:6px;width:100%}
+.geo select{flex:1;min-width:0;font:inherit;font-size:13px;padding:3px}
 .minele{font-size:13px;color:#566;display:flex;align-items:center;gap:4px;width:100%}
 .minele input{width:90px;font:inherit;font-size:13px;padding:3px 5px;border:1px solid var(--line);border-radius:6px}
 #list{overflow:auto;flex:1}
@@ -125,6 +127,7 @@ td,th{border-bottom:1px solid #eee;padding:5px 6px;text-align:left}
       <span id="count">0</span>
       <div id="lodNote" class="meta" hidden></div>
       <label class="minele" title="N'affiche que les points dont l'altitude est au moins égale à cette valeur">Alt. min <input id="minEle" type="number" min="0" step="100" placeholder="0" inputmode="numeric"> m</label>
+      <div class="geo"><select id="fCountry" title="Mes sommets par pays"></select> <select id="fRegion" title="Mes sommets par région"></select></div>
       <select id="sort" title="Tri">
         <option value="desc">Altitude ↓</option>
         <option value="asc">Altitude ↑</option>
@@ -213,6 +216,7 @@ function normPeak(k, p) {
     id, name: p.name ? String(p.name) : "", ele: parseEle(p.ele ?? p.alt ?? p.altitude),
     type: p.type || "peak", lat: isFinite(lat) ? lat : null, lon: isFinite(lon) ? lon : null,
     sac: p.sac || p.sac_scale || null,
+    country: p.country ? String(p.country) : "", region: p.region ? String(p.region) : "",
     priority: !!(p.priority ?? p.prio ?? p.star ?? p.favorite), visits
   };
 }
@@ -305,6 +309,61 @@ legend.addTo(map);
 
 const cluster = L.markerClusterGroup({ showCoverageOnHover: false, maxClusterRadius: 45 });
 map.addLayer(cluster);
+/* ========================= Pays / régions de mes sommets ========================= */
+/* OSM ne donne pas la région : on la demande une fois à Nominatim pour chaque sommet enregistré, puis on la garde. */
+const geoTried = new Set(); let geoRunning = false, geoSig = "";
+async function geoBackfill() {
+  if (geoRunning) return;
+  const todo = Object.values(state.peaks).filter(r => r.lat != null && !r.region && !geoTried.has(r.id));
+  if (!todo.length) return;
+  geoRunning = true; let done = 0;
+  try {
+    for (const r of todo) {
+      geoTried.add(r.id);
+      try {
+        const res = await fetch("https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&accept-language=fr&lat=" + r.lat + "&lon=" + r.lon);
+        if (res.ok) {
+          const a = (await res.json()).address || {};
+          const fr = a.country_code === "fr";
+          const region = (fr ? (a.county || a.state) : (a.state || a.county)) || "";
+          if (region && a.country) { r.region = region; r.country = a.country; done++; }
+        }
+      } catch { /* hors ligne : on réessaiera au prochain lancement */ }
+      if (done && done % 5 === 0) { persist(); buildGeoFilters(); }
+      await new Promise(ok => setTimeout(ok, 1100));
+    }
+  } finally {
+    geoRunning = false;
+    if (done) { state.updatedAt = new Date().toISOString(); meta.dirty = true; persist(); scheduleSync(); buildGeoFilters(); }
+  }
+}
+function buildGeoFilters() {
+  const recs = Object.values(state.peaks).filter(r => r.region);
+  const sc = $("#fCountry"), sr = $("#fRegion");
+  const sig = recs.map(r => r.country + "|" + r.region).sort().join(";") + "#" + sc.value;
+  if (sig === geoSig) return; geoSig = sig;
+  const cnt = (arr, k) => { const m = new Map(); for (const r of arr) m.set(r[k], (m.get(r[k]) || 0) + 1); return [...m].sort((a, b) => a[0].localeCompare(b[0], "fr")); };
+  const cc = sc.value, rc = sr.value;
+  sc.textContent = ""; sc.append(el("option", { value: "" }, "Tous les pays"));
+  for (const [k, n] of cnt(recs, "country")) sc.append(el("option", { value: k }, k + " (" + n + ")"));
+  sc.value = [...sc.options].some(o => o.value === cc) ? cc : "";
+  sr.textContent = ""; sr.append(el("option", { value: "" }, "Toutes les régions"));
+  for (const [k, n] of cnt(recs.filter(r => !sc.value || r.country === sc.value), "region")) sr.append(el("option", { value: k }, k + " (" + n + ")"));
+  sr.value = [...sr.options].some(o => o.value === rc) ? rc : "";
+  sc.hidden = sr.hidden = !recs.length;
+}
+function onGeoChange(fromCountry) {
+  if (fromCountry) { $("#fRegion").value = ""; geoSig = ""; buildGeoFilters(); }
+  refreshAll();
+  const gc = $("#fCountry").value, gr = $("#fRegion").value;
+  if (gc || gr) {
+    const pts = Object.values(state.peaks).filter(r => r.lat != null && (!gc || r.country === gc) && (!gr || r.region === gr)).map(r => [r.lat, r.lon]);
+    if (pts.length) map.fitBounds(pts, { padding: [40, 40], maxZoom: 12 });
+  }
+}
+$("#fCountry").addEventListener("change", () => onGeoChange(true));
+$("#fRegion").addEventListener("change", () => onGeoChange(false));
+
 /* Tracés enregistrés : simplifiés (≈10 m de tolérance, 1500 points max), affichés sur la carte, synchronisés avec le reste. */
 function simplifyTrack(pts) {
   const P = pts.map(q => [q.lat, q.lon]);
@@ -402,6 +461,8 @@ function minEleValue() { const v = parseFloat($("#minEle").value); return isFini
 /* Vue large : on n'affiche que les points les plus hauts (plus tes sommets faits / prioritaires), sinon la carte est illisible. */
 function lodMinEle() { const z = map.getZoom(); return z <= 7 ? 4000 : z === 8 ? 3500 : z === 9 ? 3000 : z === 10 ? 2500 : z === 11 ? 2000 : 0; }
 function passFilter(id) {
+  const gc = $("#fCountry").value, gr = $("#fRegion").value;
+  if (gc || gr) { const r = state.peaks[id]; if (!r || (gc && r.country !== gc) || (gr && r.region !== gr)) return false; }
   const lod = lodMinEle();
   if (lod > 0 && !isDone(id) && !isPrio(id)) { const q = peaks.get(id) || state.peaks[id]; if (!q || q.ele == null || q.ele < lod || q.type === "pass" || q.type === "hut") return false; }
   const min = minEleValue();
@@ -657,7 +718,7 @@ function renderList() {
       el("span", { class: "al" }, (p.sac && SAC[p.sac] ? "T" + SAC[p.sac][0] + " · " : "") + (p.ele != null ? p.ele + " m" : ""))));
   }
 }
-function refreshAll() { restyleMarkers(); renderList(); updateBadge(); drawTracks(); }
+function refreshAll() { restyleMarkers(); renderList(); updateBadge(); drawTracks(); buildGeoFilters(); geoBackfill(); }
 $("#filter").addEventListener("change", refreshAll);
 $("#sort").addEventListener("change", renderList);
 try { const v = localStorage.getItem("mhwMinEle"); if (v) $("#minEle").value = v; } catch {}
@@ -832,7 +893,7 @@ function mergeStates(a, b) { // union : jamais de perte (priorité = OU, visites
     const o = out.peaks[id];
     if (!o) { out.peaks[id] = JSON.parse(JSON.stringify(p)); continue; }
     o.priority = o.priority || p.priority;
-    for (const f of ["name", "ele", "type", "lat", "lon", "sac"]) if (o[f] == null || o[f] === "") o[f] = p[f];
+    for (const f of ["name", "ele", "type", "lat", "lon", "sac", "country", "region"]) if (o[f] == null || o[f] === "") o[f] = p[f];
     const ids = new Set(o.visits.map(v => v.id));
     for (const v of p.visits) if (!ids.has(v.id)) o.visits.push(v);
   }
@@ -924,6 +985,7 @@ function authMsg(e) {
   if (/already registered|already been registered/i.test(m)) return "Cet e-mail a déjà un compte : utilise « Se connecter ».";
   if (/email not confirmed/i.test(m)) return "E-mail pas encore confirmé : ouvre le lien reçu par e-mail.";
   if (/password should be at least/i.test(m)) return "Mot de passe trop court (8 caractères minimum).";
+  if (/inscriptions sont ferm|signups? (not allowed|disabled)|Database error saving new user/i.test(m)) return "Les inscriptions sont fermées (nombre maximum de comptes atteint). Demande à Hugo.";
   if (/rate limit|too many/i.test(m)) return "Trop d'essais : attends quelques minutes.";
   return m;
 }
