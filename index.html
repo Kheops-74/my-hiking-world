@@ -984,7 +984,6 @@ function nearTrack(pts, maxM) {
   const out = [];
   for (const p of all.values()) {
     if (p.lat == null || p.lat < box[0] || p.lat > box[1] || p.lon < box[2] || p.lon > box[3]) continue;
-    if (p.type === "pass" || p.type === "hut") continue; // seulement les sommets
     let best = Infinity;
     for (const q of s) { const d = distM(p.lat, p.lon, q.lat, q.lon); if (d < best) best = d; }
     if (best <= maxM) out.push({ p, d: Math.round(best) });
@@ -1008,7 +1007,7 @@ function openGpxImport(g) {
       const cb = el("input", { type: "checkbox" }); cb.checked = f.d <= 150;
       rows.push({ cb, p: f.p });
       list.append(el("label", { style: "display:flex;gap:8px;align-items:center;margin:4px 0" }, cb,
-        (f.p.name || "(sans nom)") + (f.p.ele != null ? " · " + f.p.ele + " m" : "") + " · à " + f.d + " m du tracé"));
+        (f.p.type === "pass" ? "⇄ " : f.p.type === "hut" ? "⌂ " : "") + (f.p.name || "(sans nom)") + (f.p.ele != null ? " · " + f.p.ele + " m" : "") + " · à " + f.d + " m du tracé"));
     }
   };
   const radius = el("input", { type: "number", value: 300, min: 20, step: 50 });
@@ -1018,7 +1017,7 @@ function openGpxImport(g) {
     el("p", {}, (g.name || "Tracé") + " — " + g.pts.length + " points" + (g.date ? ", le " + g.date : "")),
     el("div", { class: "row" }, el("div", {}, el("label", {}, "Date"), date), el("div", {}, el("label", {}, "Distance max au tracé (m)"), radius)),
     el("label", {}, "Lien Strava"), link, el("label", {}, "Commentaire"), note,
-    el("hr"), el("b", {}, "Sommets près du tracé (coche ceux que tu as faits)"), list,
+    el("hr"), el("b", {}, "Sommets, cols et refuges près du tracé (coche ceux que tu as faits)"), list,
     el("div", { class: "actions" },
       el("button", { class: "btn sec", type: "button", onclick: render }, "Rechercher"), " ",
       el("button", { class: "btn", type: "button", onclick: () => save(true) }, "Ajouter les visites"), " ",
