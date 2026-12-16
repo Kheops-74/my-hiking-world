@@ -110,6 +110,8 @@ td,th{border-bottom:1px solid #eee;padding:5px 6px;text-align:left}
   </select>
   <button id="bStats">Statistiques</button>
   <button id="bGallery">Galerie</button>
+  <button id="bGpx" title="Importer une rando depuis un fichier GPX (export Strava)">Importer GPX</button>
+  <input id="gpxFile" type="file" accept=".gpx,application/gpx+xml,text/xml" hidden>
   <button id="bData">Données</button>
   <button id="bAccount">Compte</button>
   <button id="listToggle">Liste</button>
@@ -890,6 +892,88 @@ syncMarkersFromState();
 refreshAll();
 if (location.hash.startsWith("#access_token") || location.search.includes("code=")) setTimeout(() => { history.replaceState(null, "", location.pathname); }, 3000);
 initCache().then(loadView);
+/* ========================= Import GPX (ex. export Strava) ========================= */
+let gpxLayer = null;
+function distM(a, b, c, d) { // distance approx. en mètres (suffisant pour < quelques km)
+  const k = Math.PI / 180, x = (d - b) * k * Math.cos((a + c) / 2 * k), y = (c - a) * k;
+  return Math.sqrt(x * x + y * y) * 6371000;
+}
+function parseGpx(text) {
+  const doc = new DOMParser().parseFromString(text, "application/xml");
+  if (doc.querySelector("parsererror")) throw new Error("Fichier GPX illisible");
+  const pts = [...doc.getElementsByTagName("trkpt")].map(n => ({
+    lat: +n.getAttribute("lat"), lon: +n.getAttribute("lon"),
+    t: (n.getElementsByTagName("time")[0] || {}).textContent || ""
+  })).filter(q => isFinite(q.lat) && isFinite(q.lon));
+  if (pts.length < 2) throw new Error("Aucun tracé trouvé dans ce fichier");
+  const nm = doc.querySelector("trk > name, metadata > name");
+  const first = pts.find(q => q.t);
+  let date = first ? new Date(first.t) : null;
+  date = date && !isNaN(date) ? (date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0")) : "";
+  return { pts, name: nm ? nm.textContent.trim() : "", date };
+}
+function nearTrack(pts, maxM) {
+  // on sous-échantillonne le tracé pour rester rapide, puis on cherche les sommets proches
+  const step = Math.max(1, Math.floor(pts.length / 1500)), s = pts.filter((_, i) => i % step === 0);
+  const lats = s.map(q => q.lat), lons = s.map(q => q.lon), pad = 0.004;
+  const box = [Math.min(...lats) - pad, Math.max(...lats) + pad, Math.min(...lons) - pad, Math.max(...lons) + pad];
+  const all = new Map();
+  for (const p of peaks.values()) all.set(p.id, p);
+  for (const r of Object.values(state.peaks)) if (r.lat != null && !all.has(r.id)) all.set(r.id, r);
+  const out = [];
+  for (const p of all.values()) {
+    if (p.lat == null || p.lat < box[0] || p.lat > box[1] || p.lon < box[2] || p.lon > box[3]) continue;
+    if (p.type === "pass" || p.type === "hut") continue; // seulement les sommets
+    let best = Infinity;
+    for (const q of s) { const d = distM(p.lat, p.lon, q.lat, q.lon); if (d < best) best = d; }
+    if (best <= maxM) out.push({ p, d: Math.round(best) });
+  }
+  return out.sort((a, b) => (b.p.ele || 0) - (a.p.ele || 0));
+}
+function openGpxImport(g) {
+  if (gpxLayer) map.removeLayer(gpxLayer);
+  gpxLayer = L.polyline(g.pts.map(q => [q.lat, q.lon]), { color: "#e8590c", weight: 4, opacity: .85 }).addTo(map);
+  map.fitBounds(gpxLayer.getBounds(), { padding: [30, 30] });
+  const date = el("input", { type: "date", value: g.date });
+  const link = el("input", { type: "url", placeholder: "Lien Strava (facultatif) https://www.strava.com/activities/…" });
+  const note = el("input", { type: "text", value: g.name, placeholder: "Commentaire" });
+  const list = el("div", {});
+  const rows = [];
+  const render = () => {
+    list.textContent = ""; rows.length = 0;
+    const found = nearTrack(g.pts, +radius.value || 150);
+    if (!found.length) list.append(el("p", { class: "meta" }, "Aucun sommet chargé à proximité du tracé. Zoome sur la zone pour que les sommets se chargent, puis clique « Rechercher »."));
+    for (const f of found) {
+      const cb = el("input", { type: "checkbox" }); cb.checked = f.d <= 60;
+      rows.push({ cb, p: f.p });
+      list.append(el("label", { style: "display:flex;gap:8px;align-items:center;margin:4px 0" }, cb,
+        (f.p.name || "(sans nom)") + (f.p.ele != null ? " · " + f.p.ele + " m" : "") + " · à " + f.d + " m du tracé"));
+    }
+  };
+  const radius = el("input", { type: "number", value: 150, min: 20, step: 10, style: "width:80px" });
+  radius.addEventListener("change", render);
+  render();
+  const m = modal("Importer une rando",
+    el("p", {}, (g.name || "Tracé") + " — " + g.pts.length + " points" + (g.date ? ", le " + g.date : "")),
+    el("div", { class: "row" }, el("div", {}, el("label", {}, "Date"), date), el("div", {}, el("label", {}, "Distance max au tracé (m)"), radius)),
+    el("label", {}, "Lien Strava"), link, el("label", {}, "Commentaire"), note,
+    el("b", {}, "Sommets traversés (coche ceux que tu as faits)"), list,
+    el("div", { class: "actions" },
+      el("button", { class: "btn sec", type: "button", onclick: render }, "Rechercher"), " ",
+      el("button", { class: "btn", type: "button", onclick: () => {
+        const sel = rows.filter(r => r.cb.checked);
+        if (!date.value) { toast("Indique la date."); return; }
+        if (link.value.trim() && !safeUrl(link.value.trim())) { toast("Le lien doit commencer par http:// ou https://"); return; }
+        if (!sel.length) { toast("Coche au moins un sommet."); return; }
+        for (const r of sel) ensureRec(r.p).visits.push(normVisit({ date: date.value, comment: note.value.trim(), link: link.value.trim() }));
+        mutate(); m.remove(); toast(sel.length + " visite(s) ajoutée(s) ✔");
+      } }, "Ajouter les visites")));
+}
+$("#bGpx").addEventListener("click", () => $("#gpxFile").click());
+$("#gpxFile").addEventListener("change", async e => {
+  const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+  try { openGpxImport(parseGpx(await f.text())); } catch (err) { toast("⚠ " + err.message, 6000); }
+});
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(console.error);
 window.addEventListener("beforeunload", () => { if (meta.dirty) persist(); });
 </script>
