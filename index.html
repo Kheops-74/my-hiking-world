@@ -283,6 +283,7 @@ function loadLocal() {
   }
 }
 function persist() {
+  if (stateHasDataPhotos()) setTimeout(migratePhotos, 0);
   try {
     localStorage.setItem(KEY, JSON.stringify(state));
     localStorage.setItem(META, JSON.stringify(meta));
@@ -445,11 +446,11 @@ function openTrackSheet(tid) {
     (isRealPeak(x.r) ? "▲ " : (x.r.type === "hut" || /^(cabane|refuge|rifugio|capanna|h[uü]tte)\b/i.test(x.r.name || "")) ? "⌂ " : "⇄ ") + (x.r.name || "(sans nom)") + (x.r.ele != null ? " · " + x.r.ele + " m" : "") + (x.v.rating != null ? " · " + x.v.rating + "/10" : "")));
   const ph = el("div", {}), addIn = el("input", { type: "file", accept: "image/*", multiple: true });
   const drawPh = () => { ph.textContent = ""; ph.className = "pgrid"; const items = (t.photos || []).map(src => ({ src, id: null, cap: (t.name || "Sortie") + (t.date ? " · " + t.date : "") })); (t.photos || []).forEach((src, i) => ph.append(el("div", { class: "ph" },
-    el("img", { src, alt: "photo", onclick: () => openLightbox(items, i) }),
+    phImg(src, { alt: "photo", onclick: () => openLightbox(items, i) }),
     el("button", { class: "btn red small x", type: "button", title: "Retirer cette photo", onclick: () => { if (!confirm("Retirer cette photo de la sortie ?")) return; t.photos.splice(i, 1); mutate(); drawPh(); } }, "×")))); };
   addIn.addEventListener("change", async () => {
     t.photos = t.photos || [];
-    for (const f of addIn.files) { try { t.photos.push(await compressImage(f)); } catch { toast("Photo illisible : " + f.name); } }
+    for (const f of addIn.files) { try { t.photos.push(await addPhotoFile(f)); } catch (e) { toast("Photo non enregistrée : " + f.name + " (" + e.message + ")"); } }
     addIn.value = ""; mutate(); drawPh();
   });
   drawPh();
@@ -585,12 +586,17 @@ function overpass(query, signal, perTryMs = 45000) {
 let idb = null;
 const idbReady = new Promise(res => {
   try {
-    const r = indexedDB.open("mhw", 1);
-    r.onupgradeneeded = () => { r.result.createObjectStore("peaks", { keyPath: "id" }); r.result.createObjectStore("cells", { keyPath: "key" }); };
+    const r = indexedDB.open("mhw", 2);
+    r.onupgradeneeded = () => { const d = r.result, have = [...d.objectStoreNames];
+      if (!have.includes("peaks")) d.createObjectStore("peaks", { keyPath: "id" });
+      if (!have.includes("cells")) d.createObjectStore("cells", { keyPath: "key" });
+      if (!have.includes("photos")) d.createObjectStore("photos", { keyPath: "id" }); };
     r.onsuccess = () => { idb = r.result; res(); }; r.onerror = () => res();
   } catch { res(); }
 });
 const idbAll = store => new Promise(res => { if (!idb) return res([]); try { const q = idb.transaction(store).objectStore(store).getAll(); q.onsuccess = () => res(q.result); q.onerror = () => res([]); } catch { res([]); } });
+const idbGet = (store, key) => new Promise(res => { if (!idb) return res(null); try { const q = idb.transaction(store).objectStore(store).get(key); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); } catch { res(null); } });
+const idbPutStrict = (store, items) => new Promise((res, rej) => { if (!idb) return rej(new Error("IndexedDB indisponible")); try { const tx = idb.transaction(store, "readwrite"), os = tx.objectStore(store); items.forEach(x => os.put(x)); tx.oncomplete = () => res(); tx.onerror = tx.onabort = () => rej(tx.error || new Error("Écriture impossible")); } catch (e) { rej(e); } });
 const idbPut = (store, items) => new Promise(res => { if (!idb || !items.length) return res(); try { const tx = idb.transaction(store, "readwrite"), os = tx.objectStore(store); items.forEach(x => os.put(x)); tx.oncomplete = tx.onerror = tx.onabort = () => res(); } catch { res(); } });
 
 const CELL = 0.25, CELL_TTL = 30 * 864e5;
@@ -661,6 +667,103 @@ async function initCache() {
   for (const c of cs) if (Date.now() - c.ts < CELL_TTL) doneCells.add(c.key);
 }
 
+
+/* ========================= Photos ========================= */
+/* Les photos ne sont plus dans le JSON (localStorage ≈ 5 Mo) : chaque photo est un fichier dans IndexedDB
+   (place bien plus grande), référencé « ph:<id> » dans les données, et envoyé dans Supabase Storage
+   (dossier privé du compte) pour la synchro. Les anciennes photos « data:… » sont migrées automatiquement. */
+const PH_BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+const phUrls = new Map(), phLoading = new Set();
+const isPhRef = x => typeof x === "string" && x.startsWith("ph:");
+const phId = ref => ref.slice(3);
+const phPath = id => session.user.id + "/" + id + ".jpg";
+function dataUrlToBlob(d) { const [h, b64] = d.split(","); const bin = atob(b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Blob([u], { type: (h.match(/data:([^;]+)/) || [])[1] || "image/jpeg" }); }
+const blobToDataUrl = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(b); });
+function setPhUrl(id, blob) { if (!phUrls.has(id)) phUrls.set(id, URL.createObjectURL(blob)); const u = phUrls.get(id); document.querySelectorAll('img[data-ph="' + id + '"]').forEach(i => { i.src = u; }); return u; }
+/* Adresse affichable d'une photo (synchrone) ; si elle n'est pas encore là, elle arrive dès qu'elle est chargée. */
+function psrc(ref) {
+  if (!isPhRef(ref)) return ref;
+  const id = phId(ref);
+  if (phUrls.has(id)) return phUrls.get(id);
+  loadPhoto(id); return PH_BLANK;
+}
+function phImg(ref, attrs) { const a = Object.assign({}, attrs, { src: psrc(ref) }); if (isPhRef(ref)) a["data-ph"] = phId(ref); return el("img", a); }
+async function loadPhoto(id) {
+  if (phLoading.has(id)) return; phLoading.add(id);
+  try {
+    await idbReady;
+    const rec = await idbGet("photos", id);
+    if (rec && rec.blob) { setPhUrl(id, rec.blob); return; }
+    if (sb && session) {
+      const { data, error } = await sb.storage.from("photos").download(phPath(id));
+      if (!error && data) { await idbPutStrict("photos", [{ id, blob: data, up: 1 }]).catch(() => {}); setPhUrl(id, data); return; }
+    }
+  } catch (e) { console.error("photo", id, e); }
+  finally { phLoading.delete(id); }
+}
+/* Enregistre une photo (data:… ou Blob) et renvoie sa référence « ph:<id> ». */
+async function storePhoto(data) {
+  await idbReady;
+  const blob = typeof data === "string" ? dataUrlToBlob(data) : data;
+  const id = uid() + uid();
+  await idbPutStrict("photos", [{ id, blob, up: 0 }]);
+  setPhUrl(id, blob); schedulePhotoUpload();
+  return "ph:" + id;
+}
+async function addPhotoFile(f) { return storePhoto(await compressImage(f, 1600, 0.75)); }
+/* Remplace les photos « data:… » d'un état par des références (les données d'origine ne sont retirées qu'après écriture réussie). */
+async function migratePhotosIn(st) {
+  let n = 0;
+  const fix = async arr => { if (!Array.isArray(arr)) return; for (let i = 0; i < arr.length; i++) if (typeof arr[i] === "string" && arr[i].startsWith("data:")) { arr[i] = await storePhoto(arr[i]); n++; } };
+  for (const r of Object.values(st.peaks || {})) for (const v of (r.visits || [])) await fix(v.photos);
+  for (const t of Object.values(st.tracks || {})) await fix(t.photos);
+  return n;
+}
+let migrating = false, migrateAgain = false;
+async function migratePhotos() {
+  if (migrating) { migrateAgain = true; return; }
+  migrating = true;
+  try {
+    const n = await migratePhotosIn(state);
+    if (n) { state.updatedAt = new Date().toISOString(); meta.dirty = true; persist(); scheduleSync(); console.log("photos migrées :", n); }
+    // les sauvegardes automatiques gardaient aussi des photos en clair : on les allège de la même façon
+    for (const k of Object.keys(localStorage).filter(x => x.startsWith("randoBackup-"))) {
+      try { const raw = localStorage.getItem(k); if (!raw || !raw.includes("data:image")) continue; const b = JSON.parse(raw); if (await migratePhotosIn(b.data || b)) localStorage.setItem(k, JSON.stringify(b)); } catch (e) { console.error("backup", k, e); }
+    }
+  } catch (e) { console.error("migration photos", e); toast("⚠ Les photos n'ont pas pu être déplacées : " + e.message, 8000); }
+  finally { migrating = false; if (migrateAgain) { migrateAgain = false; migratePhotos(); } }
+}
+function stateHasDataPhotos() { return Object.values(state.peaks).some(r => r.visits.some(v => v.photos.some(x => x.startsWith("data:")))) || Object.values(state.tracks || {}).some(t => (t.photos || []).some(x => x.startsWith("data:"))); }
+/* Envoi des photos vers le cloud (dossier privé du compte), une à la fois. */
+let upTimer = null, uploading = false;
+function schedulePhotoUpload() { clearTimeout(upTimer); upTimer = setTimeout(uploadPhotos, 1500); }
+async function uploadPhotos() {
+  if (uploading || !sb || !session || !navigator.onLine) return;
+  uploading = true;
+  try {
+    const used = new Set([...Object.values(state.peaks).flatMap(r => r.visits.flatMap(v => v.photos)), ...Object.values(state.tracks || {}).flatMap(t => t.photos || [])].filter(isPhRef).map(phId));
+    const all = await idbAll("photos");
+    for (const p of all) {
+      if (p.up || !used.has(p.id)) continue;
+      const { error } = await sb.storage.from("photos").upload(phPath(p.id), p.blob, { contentType: "image/jpeg", upsert: true });
+      if (error) { console.error("upload", p.id, error); break; }
+      p.up = 1; await idbPutStrict("photos", [p]).catch(() => {});
+    }
+  } finally { uploading = false; }
+}
+/* Export complet : les photos sont réintégrées dans le fichier, pour qu'il reste une vraie sauvegarde. */
+async function stateWithPhotos() {
+  const copy = JSON.parse(JSON.stringify(state));
+  const fill = async arr => { for (let i = 0; i < arr.length; i++) if (isPhRef(arr[i])) {
+    const id = phId(arr[i]); let rec = await idbGet("photos", id);
+    if (!rec && sb && session) { await loadPhoto(id); rec = await idbGet("photos", id); }
+    if (rec && rec.blob) arr[i] = await blobToDataUrl(rec.blob);
+  } };
+  for (const r of Object.values(copy.peaks)) for (const v of r.visits) await fill(v.photos);
+  for (const t of Object.values(copy.tracks || {})) await fill(t.photos || []);
+  return copy;
+}
+
 /* ========================= Fiche (popup) ========================= */
 function compressImage(file, maxSide = 1280, q = 0.72) {
   return new Promise((res, rej) => {
@@ -704,7 +807,7 @@ function buildPopup(id) {
     if (link) box.append(el("div", {}, el("a", { href: link, target: "_blank", rel: "noopener noreferrer" }, "🔗 Activité / itinéraire")));
     else if (v.link) box.append(el("div", { class: "meta" }, v.link));
     const ph = el("div", {});
-    for (const src of v.photos) ph.append(el("img", { src, alt: "photo", onclick: () => {
+    for (const src of v.photos) ph.append(phImg(src, { alt: "photo", onclick: () => {
       const all = sorted.flatMap(x => x.photos.map(s2 => ({ src: s2, id, cap: (p.name || "") + (x.date ? " · " + x.date : "") })));
       openLightbox(all, all.findIndex(x => x.src === src));
     } }));
@@ -718,7 +821,7 @@ function buildPopup(id) {
   const thumbs = el("div", {}); let staged = [];
   files.addEventListener("change", async () => {
     for (const f of files.files) {
-      try { const d = await compressImage(f); staged.push(d); thumbs.append(el("img", { src: d, style: "height:44px;width:44px;object-fit:cover;border-radius:5px;margin:3px 3px 0 0" })); }
+      try { const d = await addPhotoFile(f); staged.push(d); thumbs.append(phImg(d, { style: "height:44px;width:44px;object-fit:cover;border-radius:5px;margin:3px 3px 0 0" })); }
       catch { toast("Photo illisible : " + f.name); }
     }
     files.value = "";
@@ -842,10 +945,10 @@ function openLightbox(list, index, opts) {
   lb.textContent = ""; lb.append(main, cap, el("div", { class: "lbbar" }, count, fiche, el("button", { class: "btn sec", type: "button", onclick: close }, "Fermer (Échap)")));
   function go(d) { const n = lbState.list.length; lbState.i = (lbState.i + d + n) % n; show(); }
   function show() {
-    const it = lbState.list[lbState.i]; img.src = it.src; cap.textContent = it.cap || "";
+    const it = lbState.list[lbState.i]; img.src = psrc(it.src); if (isPhRef(it.src)) img.setAttribute("data-ph", phId(it.src)); else img.removeAttribute("data-ph"); cap.textContent = it.cap || "";
     count.textContent = (lbState.i + 1) + " / " + lbState.list.length;
     fiche.hidden = !it.id; prev.hidden = next.hidden = lbState.list.length < 2;
-    const nx = lbState.list[(lbState.i + 1) % lbState.list.length]; if (nx) new Image().src = nx.src;
+    const nx = lbState.list[(lbState.i + 1) % lbState.list.length]; if (nx) psrc(nx.src);
   }
   lbState.go = go; lbState.close = close;
   let x0 = null;
@@ -931,7 +1034,7 @@ $("#bGallery").addEventListener("click", () => {
   for (const r of Object.values(state.peaks)) for (const v of r.visits) for (const src of v.photos) items.push({ src, id: r.id, cap: (r.name || "?") + " · " + (v.date || "") });
   for (const t of Object.values(state.tracks || {})) for (const src of (t.photos || [])) items.push({ src, id: null, cap: "Sortie : " + (t.name || "") + " · " + (t.date || "") });
   const n = items.length;
-  items.forEach((it, i) => g.append(el("figure", { onclick: () => openLightbox(items, i) }, el("img", { src: it.src, loading: "lazy" }), el("figcaption", {}, it.cap))));
+  items.forEach((it, i) => g.append(el("figure", { onclick: () => openLightbox(items, i) }, phImg(it.src, { loading: "lazy" }), el("figcaption", {}, it.cap))));
   modal("Galerie (" + n + ")", n ? g : el("div", {}, "Aucune photo pour l'instant."));
 });
 /* Données : export / import */
@@ -944,7 +1047,7 @@ $("#bData").addEventListener("click", () => {
   m.id = "dataModal";
 });
 const stamp = () => new Date().toISOString().slice(0, 10);
-function exportJSON() { download("my-hiking-world-" + stamp() + ".json", JSON.stringify({ app: "MyHikingWorld", version: 3, exportedAt: new Date().toISOString(), data: state }), "application/json"); }
+async function exportJSON() { toast("Préparation de l'export (photos comprises)…"); const data = await stateWithPhotos(); download("my-hiking-world-" + stamp() + ".json", JSON.stringify({ app: "MyHikingWorld", version: 3, exportedAt: new Date().toISOString(), data }), "application/json"); }
 function exportCSV() {
   const q = s => '"' + String(s ?? "").replace(/"/g, '""') + '"';
   const rows = [["id", "nom", "type", "altitude", "lat", "lon", "prioritaire", "date", "note", "commentaire", "lien", "nb_photos"]];
@@ -991,14 +1094,14 @@ function updateBadge() {
 }
 function mergeStates(a, b) { // union : jamais de perte (priorité = OU, visites fusionnées par identifiant)
   const out = { version: 3, updatedAt: new Date().toISOString(), peaks: {}, tracks: {} };
-  for (const src of [a, b]) for (const [tid, t] of Object.entries(src.tracks || {})) if (!out.tracks[tid]) out.tracks[tid] = JSON.parse(JSON.stringify(t));
+  for (const src of [a, b]) for (const [tid, t] of Object.entries(src.tracks || {})) { if (!out.tracks[tid]) out.tracks[tid] = JSON.parse(JSON.stringify(t)); else { const o = out.tracks[tid]; o.photos = o.photos || []; for (const ph of (t.photos || [])) if (!o.photos.includes(ph)) o.photos.push(ph); for (const w of (t.with || [])) if (!(o.with = o.with || []).includes(w)) o.with.push(w); } }
   for (const src of [a, b]) for (const [id, p] of Object.entries(src.peaks)) {
     const o = out.peaks[id];
     if (!o) { out.peaks[id] = JSON.parse(JSON.stringify(p)); continue; }
     o.priority = o.priority || p.priority; if (p.asPeak) o.asPeak = true;
     for (const f of ["name", "ele", "type", "lat", "lon", "sac", "country", "region"]) if (o[f] == null || o[f] === "") o[f] = p[f];
     const ids = new Set(o.visits.map(v => v.id));
-    for (const v of p.visits) if (!ids.has(v.id)) o.visits.push(v);
+    for (const v of p.visits) { if (!ids.has(v.id)) o.visits.push(v); else { const ov = o.visits.find(x => x.id === v.id); for (const ph of v.photos) if (!ov.photos.includes(ph)) ov.photos.push(ph); } }
   }
   return out;
 }
@@ -1068,7 +1171,7 @@ if (sb) {
   sb.auth.onAuthStateChange((ev, s) => {
     session = s;
     if (ev === "PASSWORD_RECOVERY") setTimeout(openNewPassword, 300);
-    if (s && (ev === "INITIAL_SESSION" || ev === "SIGNED_IN")) setTimeout(() => syncNow(false), 0);
+    if (s && (ev === "INITIAL_SESSION" || ev === "SIGNED_IN")) setTimeout(() => { syncNow(false); schedulePhotoUpload(); }, 0);
     updateBadge();
   });
 }
@@ -1176,6 +1279,7 @@ function openNewPassword() {
 
 /* ========================= Démarrage ========================= */
 loadLocal();
+idbReady.then(() => { if (stateHasDataPhotos()) migratePhotos(); });
 syncMarkersFromState();
 refreshAll();
 if (location.hash.startsWith("#access_token") || location.search.includes("code=")) setTimeout(() => { history.replaceState(null, "", location.pathname); }, 3000);
@@ -1303,7 +1407,7 @@ function openGpxImport(g) {
   const who = withInput([]);
   const rando = { photos: [], input: el("input", { type: "file", accept: "image/*", multiple: true }), thumbs: el("div", {}) };
   rando.input.addEventListener("change", async () => {
-    for (const f of rando.input.files) { try { const d = await compressImage(f); rando.photos.push(d); rando.thumbs.append(el("img", { src: d, style: "height:44px;width:44px;object-fit:cover;border-radius:5px;margin:3px 3px 0 0" })); } catch { toast("Photo illisible : " + f.name); } }
+    for (const f of rando.input.files) { try { const d = await addPhotoFile(f); rando.photos.push(d); rando.thumbs.append(phImg(d, { style: "height:44px;width:44px;object-fit:cover;border-radius:5px;margin:3px 3px 0 0" })); } catch { toast("Photo illisible : " + f.name); } }
     rando.input.value = "";
   });
   const render = () => {
@@ -1360,7 +1464,7 @@ function openSummitReview(items) {
   const mkThumbs = () => el("div", {});
   const addPhotos = async (files, arr, thumbs) => {
     for (const f of files) {
-      try { const d = await compressImage(f); arr.push(d); thumbs.append(el("img", { src: d, style: "height:44px;width:44px;object-fit:cover;border-radius:5px;margin:3px 3px 0 0" })); }
+      try { const d = await addPhotoFile(f); arr.push(d); thumbs.append(phImg(d, { style: "height:44px;width:44px;object-fit:cover;border-radius:5px;margin:3px 3px 0 0" })); }
       catch { toast("Photo illisible : " + f.name); }
     }
   };

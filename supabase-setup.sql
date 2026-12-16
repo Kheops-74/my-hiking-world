@@ -55,3 +55,17 @@ revoke all on function public.admin_set_max_users(int) from public, anon;
 grant execute on function public.is_admin() to authenticated;
 grant execute on function public.admin_overview() to authenticated;
 grant execute on function public.admin_set_max_users(int) to authenticated;
+
+-- Photos : bucket privé « photos », un dossier par compte (<user_id>/<photo>.jpg), accès réservé à son propriétaire
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('photos', 'photos', false, 10485760, array['image/jpeg','image/png','image/webp'])
+on conflict (id) do update set public = false;
+create policy "photos: lire les siennes" on storage.objects for select to authenticated
+  using (bucket_id = 'photos' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy "photos: ajouter les siennes" on storage.objects for insert to authenticated
+  with check (bucket_id = 'photos' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy "photos: modifier les siennes" on storage.objects for update to authenticated
+  using (bucket_id = 'photos' and (storage.foldername(name))[1] = auth.uid()::text)
+  with check (bucket_id = 'photos' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy "photos: supprimer les siennes" on storage.objects for delete to authenticated
+  using (bucket_id = 'photos' and (storage.foldername(name))[1] = auth.uid()::text);
