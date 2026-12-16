@@ -123,6 +123,7 @@ td,th{border-bottom:1px solid #eee;padding:5px 6px;text-align:left}
   <aside id="panel">
     <div class="top">
       <span id="count">0</span>
+      <div id="lodNote" class="meta" hidden></div>
       <label class="minele" title="N'affiche que les points dont l'altitude est au moins égale à cette valeur">Alt. min <input id="minEle" type="number" min="0" step="100" placeholder="0" inputmode="numeric"> m</label>
       <select id="sort" title="Tri">
         <option value="desc">Altitude ↓</option>
@@ -369,7 +370,11 @@ function iconFor(p) {
     html: '<div class="pin" style="background:' + colorOf(p.id) + '"><span>' + sym + '</span></div>' });
 }
 function minEleValue() { const v = parseFloat($("#minEle").value); return isFinite(v) && v > 0 ? v : 0; }
+/* Vue large : on n'affiche que les points les plus hauts (plus tes sommets faits / prioritaires), sinon la carte est illisible. */
+function lodMinEle() { const z = map.getZoom(); return z <= 7 ? 4000 : z === 8 ? 3500 : z === 9 ? 3000 : z === 10 ? 2500 : z === 11 ? 2000 : 0; }
 function passFilter(id) {
+  const lod = lodMinEle();
+  if (lod > 0 && !isDone(id) && !isPrio(id)) { const q = peaks.get(id) || state.peaks[id]; if (!q || q.ele == null || q.ele < lod || q.type === "pass" || q.type === "hut") return false; }
   const min = minEleValue();
   if (min > 0) { const p = peaks.get(id) || state.peaks[id]; if (!p || p.ele == null || p.ele < min) return false; }
   const f = $("#filter").value;
@@ -512,6 +517,9 @@ async function fetchCell(c) {
   }
 }
 map.on("moveend", scheduleFetch);
+let lodLast = lodMinEle(); map.on("zoomend", () => { const l = lodMinEle(); if (l !== lodLast) { lodLast = l; refreshAll(); updateLodNote(); } });
+function updateLodNote() { const l = lodMinEle(); const n = $("#lodNote"); if (n) { n.hidden = !l; n.textContent = l ? "Vue large : sommets ≥ " + l + " m seulement (zoome pour voir les autres)." : ""; } }
+updateLodNote();
 async function initCache() {
   await idbReady;
   const [ps, cs] = await Promise.all([idbAll("peaks"), idbAll("cells")]);
