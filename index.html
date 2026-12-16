@@ -240,7 +240,7 @@ function normalizeAny(raw) {
   let map = raw.peaks && typeof raw.peaks === "object" ? raw.peaks : raw;
   const out = { version: 3, updatedAt: raw.updatedAt || null, peaks: {}, tracks: {} };
   if (raw.peaks && raw.tracks && typeof raw.tracks === "object") for (const [tid, t] of Object.entries(raw.tracks)) {
-    if (t && Array.isArray(t.pts) && t.pts.length > 1) out.tracks[tid] = { id: String(tid), name: String(t.name || ""), date: String(t.date || ""), link: String(t.link || ""), pts: t.pts, stats: t.stats && typeof t.stats === "object" ? t.stats : null };
+    if (t && Array.isArray(t.pts) && t.pts.length > 1) out.tracks[tid] = { id: String(tid), name: String(t.name || ""), date: String(t.date || ""), link: String(t.link || ""), pts: t.pts, photos: Array.isArray(t.photos) ? t.photos.filter(x => typeof x === "string") : [], stats: t.stats && typeof t.stats === "object" ? t.stats : null };
   }
   const entries = Array.isArray(map) ? map.map(p => [p && p.id, p]) : Object.entries(map);
   for (const [k, p] of entries) {
@@ -300,6 +300,7 @@ function ensureRec(base) {
   if (!r) r = state.peaks[base.id] = normPeak(base.id, { id: base.id });
   // compléter les infos de lieu (corrige aussi les stats par altitude)
   for (const f of ["name", "ele", "type", "lat", "lon", "sac"]) if (base[f] != null && base[f] !== "" && (r[f] == null || r[f] === "")) r[f] = base[f];
+  if (base.type && base.type !== r.type) r.type = base.type;
   return r;
 }
 function cleanupRec(id) {
@@ -423,21 +424,29 @@ function openTrackSheet(tid) {
     st.up != null ? cell("+" + st.up + " m", "Dénivelé +") : "", st.down != null ? cell("−" + st.down + " m", "Dénivelé −") : "",
     st.maxEle != null ? cell(st.maxEle + " m", "Altitude max") : "", st.minEle != null ? cell(st.minEle + " m", "Altitude min") : "",
     st.dur ? cell((st.dist / 1000 / (st.dur / 3600)).toFixed(1) + " km/h", "Vitesse moy.") : "");
-  const visits = []; const photos = [];
-  for (const r of Object.values(state.peaks)) for (const v of r.visits) if (v.track === tid) { visits.push({ r, v }); photos.push(...v.photos.map(src => ({ src, id: r.id }))); }
+  const visits = [];
+  for (const r of Object.values(state.peaks)) for (const v of r.visits) if (v.track === tid) visits.push({ r, v });
   const peaksEl = el("div", {});
-  const summits = visits.filter(x => !x.r.type || x.r.type === "peak");
-  const others = visits.filter(x => x.r.type === "pass" || x.r.type === "hut");
+  const summits = visits.filter(x => isRealPeak(x.r));
+  const others = visits.filter(x => !isRealPeak(x.r));
   for (const x of [...summits, ...others]) peaksEl.append(el("div", { class: "it", style: "cursor:pointer;padding:4px 0", onclick: () => { m.remove(); openPeak(x.r.id, 14); } },
-    (x.r.type === "pass" ? "⇄ " : x.r.type === "hut" ? "⌂ " : "▲ ") + (x.r.name || "(sans nom)") + (x.r.ele != null ? " · " + x.r.ele + " m" : "") + (x.v.rating != null ? " · " + x.v.rating + "/10" : "")));
-  const ph = el("div", {}); const seen = new Set();
-  for (const p of photos) if (!seen.has(p.src)) { seen.add(p.src); ph.append(el("img", { src: p.src, alt: "photo", style: "height:70px;width:70px;object-fit:cover;border-radius:6px;margin:3px 3px 0 0;cursor:pointer", onclick: () => { m.remove(); openLightbox(p.src, p.id); } })); }
+    (isRealPeak(x.r) ? "▲ " : (x.r.type === "hut" || /^(cabane|refuge|rifugio|capanna|h[uü]tte)\b/i.test(x.r.name || "")) ? "⌂ " : "⇄ ") + (x.r.name || "(sans nom)") + (x.r.ele != null ? " · " + x.r.ele + " m" : "") + (x.v.rating != null ? " · " + x.v.rating + "/10" : "")));
+  const ph = el("div", {}), addIn = el("input", { type: "file", accept: "image/*", multiple: true });
+  const drawPh = () => { ph.textContent = ""; (t.photos || []).forEach((src, i) => ph.append(el("span", { style: "position:relative;display:inline-block" },
+    el("img", { src, alt: "photo", style: "height:70px;width:70px;object-fit:cover;border-radius:6px;margin:3px 3px 0 0;cursor:pointer", onclick: () => { m.remove(); openLightbox(src, null); } }),
+    el("button", { class: "btn red small", type: "button", style: "position:absolute;top:4px;right:4px;padding:0 5px", title: "Retirer cette photo", onclick: () => { if (!confirm("Retirer cette photo de la sortie ?")) return; t.photos.splice(i, 1); mutate(); drawPh(); } }, "×")))); };
+  addIn.addEventListener("change", async () => {
+    t.photos = t.photos || [];
+    for (const f of addIn.files) { try { t.photos.push(await compressImage(f)); } catch { toast("Photo illisible : " + f.name); } }
+    addIn.value = ""; mutate(); drawPh();
+  });
+  drawPh();
   const comment = visits.map(x => x.v.comment).find(c => c);
   const m = modal(t.name || "Sortie", el("div", { class: "pp" },
     el("div", { class: "meta" }, (t.date ? new Date(t.date + "T12:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : "")),
     grid, comment ? el("p", {}, comment) : "",
     visits.length ? el("b", {}, "Sommets, cols et refuges de la sortie") : el("div", { class: "meta" }, "Aucun sommet lié à cette sortie."), peaksEl,
-    photos.length ? el("b", {}, "Photos") : "", ph,
+    el("hr"), el("b", {}, "Photos de la rando"), ph, el("label", {}, "Ajouter des photos de la rando"), addIn,
     t.link && safeUrl(t.link) ? el("p", {}, el("a", { href: safeUrl(t.link), target: "_blank", rel: "noopener noreferrer" }, "🔗 Activité Strava")) : "",
     el("div", { class: "actions" },
       el("button", { class: "btn", type: "button", onclick: () => { m.remove(); showTrack(tid); } }, "Voir sur la carte"), " ",
@@ -491,6 +500,7 @@ function upsertPeak(p) {
   if (state.peaks[p.id]) {
     const r = state.peaks[p.id]; let ch = false;
     for (const f of ["name", "ele", "type", "lat", "lon", "sac"]) if (p[f] != null && p[f] !== "" && r[f] !== p[f] && (r[f] == null || r[f] === "")) { r[f] = p[f]; ch = true; }
+    if (p.type && r.type !== p.type) { r.type = p.type; ch = true; }
     if (ch) { persist(); }
   }
   let m = markers.get(p.id);
@@ -626,7 +636,13 @@ updateLodNote();
 async function initCache() {
   await idbReady;
   const [ps, cs] = await Promise.all([idbAll("peaks"), idbAll("cells")]);
-  for (const p of ps) if (!peaks.has(p.id)) peaks.set(p.id, p);
+  let fixed = false;
+  for (const p of ps) {
+    if (!peaks.has(p.id)) peaks.set(p.id, p);
+    const r = state.peaks[p.id]; // réparation : un col / refuge enregistré par erreur comme « sommet »
+    if (r && p.type && r.type !== p.type) { r.type = p.type; const q = peaks.get(p.id); if (q) q.type = p.type; fixed = true; }
+  }
+  if (fixed) persist();
   for (const c of cs) if (Date.now() - c.ts < CELL_TTL) doneCells.add(c.key);
 }
 
@@ -1158,6 +1174,11 @@ function openGpxImport(g) {
   const note = el("input", { type: "text", value: g.name, placeholder: "Commentaire" });
   const list = el("div", {});
   const rows = [];
+  const rando = { photos: [], input: el("input", { type: "file", accept: "image/*", multiple: true }), thumbs: el("div", {}) };
+  rando.input.addEventListener("change", async () => {
+    for (const f of rando.input.files) { try { const d = await compressImage(f); rando.photos.push(d); rando.thumbs.append(el("img", { src: d, style: "height:44px;width:44px;object-fit:cover;border-radius:5px;margin:3px 3px 0 0" })); } catch { toast("Photo illisible : " + f.name); } }
+    rando.input.value = "";
+  });
   const render = () => {
     list.textContent = ""; rows.length = 0;
     const found = nearTrack(g.pts, +radius.value || 150);
@@ -1176,6 +1197,7 @@ function openGpxImport(g) {
     el("p", {}, (g.name || "Tracé") + " — " + g.pts.length + " points" + (g.date ? ", le " + g.date : "")),
     el("div", { class: "row" }, el("div", {}, el("label", {}, "Date"), date), el("div", {}, el("label", {}, "Distance max au tracé (m)"), radius)),
     el("label", {}, "Lien Strava"), link, el("label", {}, "Commentaire"), note,
+    el("label", {}, "Photos de la rando (facultatif)"), rando.input, rando.thumbs,
     el("hr"), el("b", {}, "Sommets, cols et refuges près du tracé (coche ceux que tu as faits)"), list,
     el("div", { class: "actions" },
       el("button", { class: "btn sec", type: "button", onclick: render }, "Rechercher"), " ",
@@ -1188,9 +1210,9 @@ function openGpxImport(g) {
     if (needPeaks && !sel.length) { toast("Coche au moins un sommet, ou clique « Valider le tracé »."); return; }
     const tid = uid();
     state.tracks = state.tracks || {};
-    state.tracks[tid] = { id: tid, name: g.name || note.value.trim() || "Sortie", date: date.value, link: link.value.trim(), pts: simplifyTrack(g.pts), stats: g.stats };
+    state.tracks[tid] = { id: tid, name: g.name || note.value.trim() || "Sortie", date: date.value, link: link.value.trim(), pts: simplifyTrack(g.pts), photos: rando.photos, stats: g.stats };
     const made = [];
-    for (const r of sel) { const v = normVisit({ date: date.value, comment: note.value.trim(), link: link.value.trim(), track: tid }); ensureRec(r.p).visits.push(v); if (!r.p.type || r.p.type === "peak") made.push({ p: r.p, v }); }
+    for (const r of sel) { const v = normVisit({ date: date.value, comment: note.value.trim(), link: link.value.trim(), track: tid }); ensureRec(r.p).visits.push(v); if (isRealPeak(r.p)) made.push({ p: r.p, v }); }
     if (gpxLayer) { map.removeLayer(gpxLayer); gpxLayer = null; }
     mutate(); m.remove();
     toast(sel.length ? sel.length + " visite(s) et le tracé enregistrés ✔" : "Tracé enregistré ✔");
@@ -1199,8 +1221,8 @@ function openGpxImport(g) {
   };
 }
 /* Deuxième fenêtre après l'import : noter les sommets traversés (pas les cols ni les refuges) et ajouter des photos. */
+const isRealPeak = p => (!p.type || p.type === "peak") && !/^(col|cabane|refuge|rifugio|capanna|passo|h[uü]tte|pass)\b/i.test(p.name || "");
 function openSummitReview(items) {
-  const shared = [];
   const mkThumbs = () => el("div", {});
   const addPhotos = async (files, arr, thumbs) => {
     for (const f of files) {
@@ -1208,8 +1230,6 @@ function openSummitReview(items) {
       catch { toast("Photo illisible : " + f.name); }
     }
   };
-  const sharedIn = el("input", { type: "file", accept: "image/*", multiple: true }), sharedTh = mkThumbs();
-  sharedIn.addEventListener("change", async () => { await addPhotos(sharedIn.files, shared, sharedTh); sharedIn.value = ""; });
   const blocks = items.map(({ p, v }) => {
     const rating = el("input", { type: "number", min: 0, max: 10, step: 0.5, placeholder: "/10" });
     const comment = el("textarea", { placeholder: "Commentaire…" }); comment.value = v.comment || "";
@@ -1221,14 +1241,13 @@ function openSummitReview(items) {
   });
   const m = modal("Noter les sommets de la sortie", el("div", { class: "pp" },
     el("p", { class: "meta" }, "Seuls les sommets sont proposés (pas les cols ni les refuges). Tu peux aussi le faire plus tard depuis la fiche du sommet."),
-    el("label", {}, "Photos de la sortie (ajoutées à tous les sommets ci-dessous)"), sharedIn, sharedTh,
     ...blocks.map(b => b.box),
     el("div", { class: "actions" },
       el("button", { class: "btn", type: "button", onclick: () => {
         for (const b of blocks) {
           b.v.rating = b.rating.value === "" ? null : Math.max(0, Math.min(10, +b.rating.value));
           b.v.comment = b.comment.value.trim();
-          b.v.photos = [...shared, ...b.own];
+          b.v.photos = [...b.v.photos, ...b.own];
         }
         mutate();
         m.remove(); toast("Sommets enregistrés ✔");
