@@ -887,14 +887,26 @@ $("#bStats").addEventListener("click", () => {
       byYear[y].visits++; byYear[y].uniq.add(r.id);
       if (v.date && (!first[r.id] || v.date < first[r.id])) first[r.id] = v.date;
     }
-    const tb = el("table", {}, el("tr", {}, el("th", {}, "Année"), el("th", {}, "Sorties"), el("th", {}, "Sommets uniques"), el("th", {}, "Cumul de sommets")));
+    // km et D+ : calculés sur les tracés enregistrés (onglet Sorties)
+    const tkm = t => { const st = t.stats || {}; if (st.dist != null) return st.dist / 1000; let d = 0; for (let i = 1; i < t.pts.length; i++) d += distM(t.pts[i - 1][0], t.pts[i - 1][1], t.pts[i][0], t.pts[i][1]); return d / 1000; };
+    const tracksY = {}, tracksM = Array.from({ length: 12 }, () => ({ km: 0, up: 0, n: 0 }));
+    for (const t of Object.values(state.tracks || {})) {
+      const y = (t.date || "").slice(0, 4) || "?"; const k = tkm(t), up = (t.stats && t.stats.up) || 0;
+      tracksY[y] = tracksY[y] || { km: 0, up: 0, n: 0 }; tracksY[y].km += k; tracksY[y].up += up; tracksY[y].n++;
+      if (t.date) { const mm = tracksM[+t.date.slice(5, 7) - 1]; mm.km += k; mm.up += up; mm.n++; }
+      if (!byYear[y]) byYear[y] = { visits: 0, uniq: new Set() };
+    }
+    const fkm = v => v ? v.toFixed(1).replace(".", ",") + " km" : "—", fup = v => v ? "+" + Math.round(v).toLocaleString("fr-FR") + " m" : "—";
+    const tb = el("table", {}, el("tr", {}, el("th", {}, "Année"), el("th", {}, "Sorties"), el("th", {}, "Sommets uniques"), el("th", {}, "Cumul de sommets"), el("th", {}, "Km"), el("th", {}, "D+")));
     for (const y of Object.keys(byYear).sort()) {
       const cum = Object.values(first).filter(d => d.slice(0, 4) <= y).length;
-      tb.append(el("tr", {}, el("td", {}, y), el("td", {}, byYear[y].visits), el("td", {}, byYear[y].uniq.size), el("td", {}, y === "?" ? "" : cum)));
+      const ty = tracksY[y] || {};
+      tb.append(el("tr", {}, el("td", {}, y), el("td", {}, Math.max(byYear[y].visits, ty.n || 0)), el("td", {}, byYear[y].uniq.size), el("td", {}, y === "?" ? "" : cum), el("td", {}, fkm(ty.km)), el("td", {}, fup(ty.up))));
     }
     body.append(el("h3", {}, "Par année"), Object.keys(byYear).length ? tb : el("div", { class: "meta" }, "Pas encore de visite."));
     const perM = Array(12).fill(0); for (const { v } of allVisits) if (v.date) perM[+v.date.slice(5, 7) - 1]++;
-    const tm = el("table", {}); perM.forEach((n, i) => tm.append(el("tr", {}, el("td", {}, months[i]), el("td", {}, n))));
+    const tm = el("table", {}, el("tr", {}, el("th", {}, "Mois"), el("th", {}, "Visites"), el("th", {}, "Km"), el("th", {}, "D+")));
+    perM.forEach((n, i) => tm.append(el("tr", {}, el("td", {}, months[i]), el("td", {}, n), el("td", {}, fkm(tracksM[i].km)), el("td", {}, fup(tracksM[i].up)))));
     body.append(el("h3", {}, "Sorties par mois (toutes années)"), tm);
     // liste de tout ce qui est visité, pour vérifier / corriger (clic = fiche)
     const lastDate = r => r.visits.map(v => v.date).sort().pop() || "";
