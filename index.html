@@ -1030,12 +1030,51 @@ function openGpxImport(g) {
     const tid = uid();
     state.tracks = state.tracks || {};
     state.tracks[tid] = { id: tid, name: g.name || note.value.trim() || "Sortie", date: date.value, link: link.value.trim(), pts: simplifyTrack(g.pts) };
-    for (const r of sel) ensureRec(r.p).visits.push(normVisit({ date: date.value, comment: note.value.trim(), link: link.value.trim(), track: tid }));
+    const made = [];
+    for (const r of sel) { const v = normVisit({ date: date.value, comment: note.value.trim(), link: link.value.trim(), track: tid }); ensureRec(r.p).visits.push(v); if (!r.p.type || r.p.type === "peak") made.push({ p: r.p, v }); }
     if (gpxLayer) { map.removeLayer(gpxLayer); gpxLayer = null; }
     mutate(); m.remove();
     toast(sel.length ? sel.length + " visite(s) et le tracé enregistrés ✔" : "Tracé enregistré ✔");
     showTrack(tid);
+    if (made.length) openSummitReview(made);
   };
+}
+/* Deuxième fenêtre après l'import : noter les sommets traversés (pas les cols ni les refuges) et ajouter des photos. */
+function openSummitReview(items) {
+  const shared = [];
+  const mkThumbs = () => el("div", {});
+  const addPhotos = async (files, arr, thumbs) => {
+    for (const f of files) {
+      try { const d = await compressImage(f); arr.push(d); thumbs.append(el("img", { src: d, style: "height:44px;width:44px;object-fit:cover;border-radius:5px;margin:3px 3px 0 0" })); }
+      catch { toast("Photo illisible : " + f.name); }
+    }
+  };
+  const sharedIn = el("input", { type: "file", accept: "image/*", multiple: true }), sharedTh = mkThumbs();
+  sharedIn.addEventListener("change", async () => { await addPhotos(sharedIn.files, shared, sharedTh); sharedIn.value = ""; });
+  const blocks = items.map(({ p, v }) => {
+    const rating = el("input", { type: "number", min: 0, max: 10, step: 0.5, placeholder: "/10" });
+    const comment = el("textarea", { placeholder: "Commentaire…" }); comment.value = v.comment || "";
+    const own = [], th = mkThumbs(), fi = el("input", { type: "file", accept: "image/*", multiple: true });
+    fi.addEventListener("change", async () => { await addPhotos(fi.files, own, th); fi.value = ""; });
+    const box = el("div", { class: "visit" }, el("b", {}, (p.name || "(sans nom)") + (p.ele != null ? " · " + p.ele + " m" : "")),
+      el("label", {}, "Note /10"), rating, el("label", {}, "Commentaire"), comment, el("label", {}, "Photos de ce sommet"), fi, th);
+    return { v, rating, comment, own, box };
+  });
+  const m = modal("Noter les sommets de la sortie", el("div", { class: "pp" },
+    el("p", { class: "meta" }, "Seuls les sommets sont proposés (pas les cols ni les refuges). Tu peux aussi le faire plus tard depuis la fiche du sommet."),
+    el("label", {}, "Photos de la sortie (ajoutées à tous les sommets ci-dessous)"), sharedIn, sharedTh,
+    ...blocks.map(b => b.box),
+    el("div", { class: "actions" },
+      el("button", { class: "btn", type: "button", onclick: () => {
+        for (const b of blocks) {
+          b.v.rating = b.rating.value === "" ? null : Math.max(0, Math.min(10, +b.rating.value));
+          b.v.comment = b.comment.value.trim();
+          b.v.photos = [...shared, ...b.own];
+        }
+        mutate();
+        m.remove(); toast("Sommets enregistrés ✔");
+      } }, "Enregistrer"), " ",
+      el("button", { class: "btn sec", type: "button", onclick: () => m.remove() }, "Plus tard"))));
 }
 $("#bGpx").addEventListener("click", () => $("#gpxFile").click());
 $("#gpxFile").addEventListener("change", async e => {
