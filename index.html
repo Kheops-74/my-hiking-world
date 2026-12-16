@@ -854,7 +854,9 @@ document.addEventListener("keydown", e => {
 }, true);
 /* Statistiques : calculées à partir des données enregistrées (altitude mémorisée avec chaque sommet). */
 $("#bStats").addEventListener("click", () => {
-  const recs = Object.values(state.peaks).filter(r => r.visits.length);
+  const visited = Object.values(state.peaks).filter(r => r.visits.length);
+  const recs = visited.filter(isRealPeak);          // seuls les vrais sommets sont comptés
+  const others = visited.filter(r => !isRealPeak(r)); // cols et refuges : listés à part
   const months = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
   const body = el("div", {});
   const render = () => {
@@ -884,6 +886,16 @@ $("#bStats").addEventListener("click", () => {
       tb.append(el("tr", {}, el("td", {}, y), el("td", {}, byYear[y].visits), el("td", {}, byYear[y].uniq.size), el("td", {}, y === "?" ? "" : cum)));
     }
     body.append(el("h3", {}, "Par année"), Object.keys(byYear).length ? tb : el("div", { class: "meta" }, "Pas encore de visite."));
+    // liste de tout ce qui est visité, pour vérifier / corriger (clic = fiche)
+    const lastDate = r => r.visits.map(v => v.date).sort().pop() || "";
+    const row = r => el("div", { class: "it", style: "cursor:pointer;padding:6px 0;border-bottom:1px solid #eef1ee;display:flex;gap:8px;justify-content:space-between",
+      onclick: () => { document.querySelectorAll(".modal").forEach(x => x.remove()); openPeak(r.id, 14); } },
+      el("span", {}, (r.name || "(sans nom)") + (r.ele != null ? " · " + r.ele + " m" : "")),
+      el("span", { class: "meta", style: "flex:none" }, r.visits.length + " visite" + (r.visits.length > 1 ? "s" : "") + " · " + (lastDate(r) || "date ?")));
+    const byDate = (a, b) => lastDate(b).localeCompare(lastDate(a));
+    body.append(el("h3", {}, "Mes sommets visités (" + recs.length + ")"),
+      recs.length ? el("div", {}, [...recs].sort(byDate).map(row)) : el("div", { class: "meta" }, "Aucun sommet visité pour l'instant."));
+    if (others.length) body.append(el("h3", {}, "Cols et refuges visités (non comptés dans les stats) (" + others.length + ")"), el("div", {}, [...others].sort(byDate).map(row)));
     const perM = Array(12).fill(0); for (const { v } of allVisits) if (v.date) perM[+v.date.slice(5, 7) - 1]++;
     const tm = el("table", {}); perM.forEach((n, i) => tm.append(el("tr", {}, el("td", {}, months[i]), el("td", {}, n))));
     body.append(el("h3", {}, "Sorties par mois (toutes années)"), tm);
