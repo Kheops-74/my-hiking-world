@@ -251,13 +251,14 @@ function normalizeAny(raw) {
   if (raw.data && typeof raw.data === "object") raw = raw.data;
   let map = raw.peaks && typeof raw.peaks === "object" ? raw.peaks : raw;
   const out = { version: 3, updatedAt: raw.updatedAt || null, peaks: {}, tracks: {} };
+  if (typeof raw.resetAt === "string") out.resetAt = raw.resetAt;
   if (raw.peaks && raw.tracks && typeof raw.tracks === "object") for (const [tid, t] of Object.entries(raw.tracks)) {
     if (t && Array.isArray(t.pts) && t.pts.length > 1) out.tracks[tid] = { id: String(tid), name: String(t.name || ""), date: String(t.date || ""), link: String(t.link || ""), pts: t.pts, photos: Array.isArray(t.photos) ? t.photos.filter(x => typeof x === "string") : [], with: Array.isArray(t.with) ? t.with.map(String).filter(Boolean) : [], stats: t.stats && typeof t.stats === "object" ? t.stats : null };
   }
   const entries = Array.isArray(map) ? map.map(p => [p && p.id, p]) : Object.entries(map);
   for (const [k, p] of entries) {
     if (!p || typeof p !== "object" || k == null) continue;
-    if (["version", "updatedAt", "app", "exportedAt", "tracks"].includes(k)) continue;
+    if (["version", "updatedAt", "app", "exportedAt", "tracks", "resetAt"].includes(k)) continue;
     const np = normPeak(k, p);
     out.peaks[np.id] = np;
   }
@@ -1056,11 +1057,36 @@ $("#bData").addEventListener("click", () => {
     el("p", {}, el("button", { class: "btn", onclick: exportJSON }, "Exporter (JSON, sauvegarde complète)")),
     el("p", {}, el("button", { class: "btn sec", onclick: () => $("#importFile").click() }, "Importer un fichier JSON")),
     el("p", {}, el("button", { class: "btn sec", onclick: () => { document.querySelectorAll(".modal").forEach(x => x.remove()); openBackups(); } }, "Restaurer une sauvegarde automatique")),
+    el("hr"), el("p", {}, el("button", { class: "btn red", onclick: resetAll }, "Tout effacer (repartir de zéro)")),
     el("p", {}, el("button", { class: "btn sec", onclick: exportCSV }, "Exporter en CSV (Excel)"), " ", el("button", { class: "btn sec", onclick: exportGeo }, "Exporter en GeoJSON")));
   m.id = "dataModal";
 });
 const stamp = () => new Date().toISOString().slice(0, 10);
 async function exportJSON() { toast("Préparation de l'export (photos comprises)…"); const data = await stateWithPhotos(); download("my-hiking-world-" + stamp() + ".json", JSON.stringify({ app: "MyHikingWorld", version: 3, exportedAt: new Date().toISOString(), data }), "application/json"); }
+async function resetAll() {
+  const online = !!(sb && session);
+  if (!confirm("Effacer TOUTES tes données : sommets visités, priorités, notes, sorties, tracés et photos" + (online ? ", sur cet appareil ET dans ton compte en ligne (donc sur tous tes appareils)" : " de cet appareil") + " ?")) return;
+  if (!confirm("Dernière confirmation : c'est définitif pour le compte en ligne. Une copie reste seulement sur cet appareil (Données → Restaurer une sauvegarde automatique). On efface ?")) return;
+  try {
+    backupLocal("avant-tout-effacer");
+    const now = new Date().toISOString();
+    state = { version: 3, updatedAt: now, peaks: {}, tracks: {}, resetAt: now };
+    meta.dirty = true; persist();
+    if (idb) await new Promise(r => { try { const tx = idb.transaction("photos", "readwrite"); tx.objectStore("photos").clear(); tx.oncomplete = tx.onerror = tx.onabort = () => r(); } catch { r(); } });
+    phUrls.clear(); phByKey = null;
+    syncMarkersFromState(); refreshAll(); document.querySelectorAll(".modal").forEach(x => x.remove());
+    if (online) {
+      const st = sb.storage.from("photos");
+      for (let page = 0; page < 50; page++) {
+        const { data, error } = await st.list(session.user.id, { limit: 100 });
+        if (error || !data || !data.length) break;
+        const { error: e2 } = await st.remove(data.map(f => session.user.id + "/" + f.name)); if (e2) { console.error(e2); break; }
+      }
+      await pushCloud();
+    }
+    toast("Tout est effacé ✔ Tu repars de zéro" + (online ? " (aussi dans ton compte)." : "."), 7000);
+  } catch (e) { console.error(e); toast("⚠ Effacement incomplet : " + (e.message || e), 9000); }
+}
 function openBackups() {
   const keys = Object.keys(localStorage).filter(x => x.startsWith("randoBackup-")).sort().reverse();
   const list = el("div", {});
@@ -1128,6 +1154,7 @@ function updateBadge() {
 }
 function mergeStates(a, b) { // union : jamais de perte (priorité = OU, visites fusionnées par identifiant)
   const out = { version: 3, updatedAt: new Date().toISOString(), peaks: {}, tracks: {} };
+  const ra = [a.resetAt, b.resetAt].filter(Boolean).sort().pop(); if (ra) out.resetAt = ra;
   for (const src of [a, b]) for (const [tid, t] of Object.entries(src.tracks || {})) { if (!out.tracks[tid]) out.tracks[tid] = JSON.parse(JSON.stringify(t)); else { const o = out.tracks[tid]; o.photos = o.photos || []; for (const ph of (t.photos || [])) if (!o.photos.includes(ph)) o.photos.push(ph); for (const w of (t.with || [])) if (!(o.with = o.with || []).includes(w)) o.with.push(w); } }
   for (const src of [a, b]) for (const [id, p] of Object.entries(src.peaks)) {
     const o = out.peaks[id];
@@ -1177,7 +1204,10 @@ async function syncNow(interactive) {
     } else {
       const cloudState = normalizeAny(cloud.payload) || { version: 3, peaks: {} };
       cloudState.updatedAt = cloud.payload && cloud.payload.updatedAt || cloud.updated_at;
-      if (cloud.updated_at === meta.lastSyncedAt) { // le cloud n'a pas bougé depuis notre dernière synchro
+      if (cloudState.resetAt && cloudState.resetAt > (state.resetAt || "")) { // remise à zéro faite sur un autre appareil
+        backupLocal("avant-remise-a-zero"); adoptState(cloudState); meta.lastSyncedAt = cloud.updated_at; meta.dirty = false; persist(); syncMsg = "";
+        toast("Les données ont été remises à zéro depuis un autre appareil (copie gardée dans « Restaurer une sauvegarde »).", 8000);
+      } else if (cloud.updated_at === meta.lastSyncedAt) { // le cloud n'a pas bougé depuis notre dernière synchro
         if (meta.dirty) { await pushCloud(); }
         syncMsg = "";
       } else if (isEmptyState(state)) { adoptState(cloudState); meta.lastSyncedAt = cloud.updated_at; meta.dirty = false; persist(); syncMsg = ""; toast("Données chargées depuis le cloud ✔"); }
