@@ -69,3 +69,17 @@ create policy "photos: modifier les siennes" on storage.objects for update to au
   with check (bucket_id = 'photos' and (storage.foldername(name))[1] = auth.uid()::text);
 create policy "photos: supprimer les siennes" on storage.objects for delete to authenticated
   using (bucket_id = 'photos' and (storage.foldername(name))[1] = auth.uid()::text);
+
+-- Strava : jetons de connexion (lus/écrits UNIQUEMENT par la fonction « strava », jamais par le navigateur)
+create table if not exists public.strava_tokens (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  athlete_id bigint,
+  athlete_name text,
+  access_token text not null,
+  refresh_token text not null,
+  expires_at bigint not null,
+  scope text,
+  updated_at timestamptz not null default now()
+);
+alter table public.strava_tokens enable row level security;  -- aucune règle = personne côté navigateur
+revoke all on public.strava_tokens from anon, authenticated;

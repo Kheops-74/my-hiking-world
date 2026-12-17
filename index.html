@@ -135,6 +135,7 @@ td,th{border-bottom:1px solid #eee;padding:5px 6px;text-align:left}
   <button id="bStats">Statistiques</button>
   <button id="bGallery">Galerie</button>
   <button id="bGpx" title="Importer une rando depuis un fichier GPX (export Strava)">Importer GPX</button>
+  <button id="bStrava" title="Importer tes activités depuis Strava (tracé et photos)">Strava</button>
   <input id="gpxFile" type="file" accept=".gpx,application/gpx+xml,text/xml" hidden>
   <button id="bData">Données</button>
   <button id="bAccount">Compte</button>
@@ -171,6 +172,14 @@ td,th{border-bottom:1px solid #eee;padding:5px 6px;text-align:left}
 <script src="config.js"></script>
 <script>
 "use strict";
+/* Retour de Strava après l'autorisation : on garde ?code=… tout de suite et on nettoie l'adresse (avant que Supabase ne lise l'URL). */
+try {
+  const q = new URLSearchParams(location.search);
+  if (q.get("state") === "mhwstrava" && (q.get("code") || q.get("error"))) {
+    sessionStorage.setItem("mhwStravaPending", JSON.stringify({ code: q.get("code") || "", scope: q.get("scope") || "", error: q.get("error") || "" }));
+    history.replaceState(null, "", location.pathname + location.hash);
+  }
+} catch (e) { /* sans importance */ }
 /* ========================= Outils ========================= */
 const $ = s => document.querySelector(s);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -255,12 +264,13 @@ function normalizeAny(raw) {
   const out = { version: 3, updatedAt: raw.updatedAt || null, peaks: {}, tracks: {} };
   if (typeof raw.resetAt === "string") out.resetAt = raw.resetAt;
   if (raw.peaks && raw.tracks && typeof raw.tracks === "object") for (const [tid, t] of Object.entries(raw.tracks)) {
-    if (t && Array.isArray(t.pts) && t.pts.length > 1) out.tracks[tid] = { id: String(tid), name: String(t.name || ""), date: String(t.date || ""), link: String(t.link || ""), pts: t.pts, photos: Array.isArray(t.photos) ? t.photos.filter(x => typeof x === "string") : [], with: Array.isArray(t.with) ? t.with.map(String).filter(Boolean) : [], stats: t.stats && typeof t.stats === "object" ? t.stats : null, note: String(t.note || ""), edited: String(t.edited || "") };
+    if (t && Array.isArray(t.pts) && t.pts.length > 1) out.tracks[tid] = { id: String(tid), name: String(t.name || ""), date: String(t.date || ""), link: String(t.link || ""), pts: t.pts, photos: Array.isArray(t.photos) ? t.photos.filter(x => typeof x === "string") : [], with: Array.isArray(t.with) ? t.with.map(String).filter(Boolean) : [], stats: t.stats && typeof t.stats === "object" ? t.stats : null, note: String(t.note || ""), edited: String(t.edited || ""), stravaId: t.stravaId ? String(t.stravaId) : "" };
   }
+  if (Array.isArray(raw.stravaIgnored)) out.stravaIgnored = raw.stravaIgnored.map(String);
   const entries = Array.isArray(map) ? map.map(p => [p && p.id, p]) : Object.entries(map);
   for (const [k, p] of entries) {
     if (!p || typeof p !== "object" || k == null) continue;
-    if (["version", "updatedAt", "app", "exportedAt", "tracks", "resetAt"].includes(k)) continue;
+    if (["version", "updatedAt", "app", "exportedAt", "tracks", "resetAt", "stravaIgnored"].includes(k)) continue;
     const np = normPeak(k, p);
     out.peaks[np.id] = np;
   }
@@ -1262,9 +1272,11 @@ function updateBadge() {
 function mergeStates(a, b) { // union : jamais de perte (priorité = OU, visites fusionnées par identifiant)
   const out = { version: 3, updatedAt: new Date().toISOString(), peaks: {}, tracks: {} };
   const ra = [a.resetAt, b.resetAt].filter(Boolean).sort().pop(); if (ra) out.resetAt = ra;
+  const ig = [...new Set([...(a.stravaIgnored || []), ...(b.stravaIgnored || [])])]; if (ig.length) out.stravaIgnored = ig;
   for (const src of [a, b]) for (const [tid, t] of Object.entries(src.tracks || {})) { if (!out.tracks[tid]) out.tracks[tid] = JSON.parse(JSON.stringify(t)); else { const o = out.tracks[tid]; o.photos = o.photos || []; for (const ph of (t.photos || [])) if (!o.photos.includes(ph)) o.photos.push(ph);
     // Modification faite avec « Modifier » : la version la plus récente l'emporte ; sinon on garde l'union comme avant.
     const tn = t.edited || "", on = o.edited || "";
+    if (!o.stravaId && t.stravaId) o.stravaId = t.stravaId;
     if (tn > on) { for (const f of ["name", "date", "link", "note", "stats"]) o[f] = t[f] == null ? o[f] : JSON.parse(JSON.stringify(t[f])); o.with = (t.with || []).slice(); o.edited = tn; }
     else if (!tn && !on) for (const w of (t.with || [])) if (!(o.with = o.with || []).includes(w)) o.with.push(w); } }
   for (const src of [a, b]) for (const [id, p] of Object.entries(src.peaks)) {
@@ -1343,7 +1355,7 @@ if (sb) {
   sb.auth.onAuthStateChange((ev, s) => {
     session = s;
     if (ev === "PASSWORD_RECOVERY") setTimeout(openNewPassword, 300);
-    if (s && (ev === "INITIAL_SESSION" || ev === "SIGNED_IN")) setTimeout(() => { syncNow(false); schedulePhotoUpload(); }, 0);
+    if (s && (ev === "INITIAL_SESSION" || ev === "SIGNED_IN")) setTimeout(async () => { await syncNow(false); schedulePhotoUpload(); stravaStartup(); }, 0);
     updateBadge();
   });
 }
@@ -1593,27 +1605,31 @@ function nearTrack(pts, maxM) {
   }
   return out.sort((a, b) => (b.p.ele || 0) - (a.p.ele || 0));
 }
-function openGpxImport(g) {
+function openGpxImport(g, opts) {
+  opts = opts || {};
   if (gpxLayer) map.removeLayer(gpxLayer);
   gpxLayer = L.polyline(g.pts.map(q => [q.lat, q.lon]), { color: "#e8590c", weight: 4, opacity: .85, dashArray: "6 6" }).addTo(map);
   map.fitBounds(gpxLayer.getBounds(), { padding: [30, 30] });
   const date = el("input", { type: "date", value: g.date });
-  const link = el("input", { type: "url", placeholder: "Lien Strava (facultatif) https://www.strava.com/activities/…" });
+  const link = el("input", { type: "url", placeholder: "Lien Strava (facultatif) https://www.strava.com/activities/…", value: opts.link || "" });
   const note = el("input", { type: "text", value: "", placeholder: "Commentaire (facultatif, laissé vide par défaut)" });
   const list = el("div", {});
   const rows = [];
   const who = withInput([]);
   const rando = { photos: [], input: el("input", { type: "file", accept: "image/*", multiple: true }), thumbs: el("div", {}) };
+  for (const d of (opts.photos || [])) { rando.photos.push(d); rando.thumbs.append(phImg(d, { style: "height:44px;width:44px;object-fit:cover;border-radius:5px;margin:3px 3px 0 0" })); }
   rando.input.addEventListener("change", async () => {
     for (const f of rando.input.files) { try { const d = await addPhotoFile(f); rando.photos.push(d); rando.thumbs.append(phImg(d, { style: "height:44px;width:44px;object-fit:cover;border-radius:5px;margin:3px 3px 0 0" })); } catch { toast("Photo illisible : " + f.name); } }
     rando.input.value = "";
   });
+  const checked = new Map(); // cases cochées / décochées à la main : conservées quand la liste se rafraîchit
   const render = () => {
     list.textContent = ""; rows.length = 0;
     const found = nearTrack(g.pts, +radius.value || 150);
     if (!found.length) list.append(el("p", { class: "meta" }, "Aucun sommet à moins de " + (+radius.value || 150) + " m du tracé. Augmente la distance, ou zoome sur la zone pour charger les sommets, puis clique « Rechercher »."));
     for (const f of found) {
-      const cb = el("input", { type: "checkbox" }); cb.checked = f.d <= 150;
+      const cb = el("input", { type: "checkbox" }); cb.checked = checked.has(f.p.id) ? checked.get(f.p.id) : f.d <= 150;
+      cb.addEventListener("change", () => checked.set(f.p.id, cb.checked));
       rows.push({ cb, p: f.p });
       list.append(el("label", { style: "display:flex;gap:8px;align-items:center;margin:4px 0" }, cb,
         (f.p.type === "pass" ? "⇄ " : f.p.type === "hut" ? "⌂ " : "") + (f.p.name || "(sans nom)") + (f.p.ele != null ? " · " + f.p.ele + " m" : "") + " · à " + f.d + " m du tracé"));
@@ -1632,6 +1648,13 @@ function openGpxImport(g) {
       el("button", { class: "btn sec", type: "button", onclick: render }, "Rechercher"), " ",
       el("button", { class: "btn", type: "button", onclick: () => save(true) }, "Ajouter les visites"), " ",
       el("button", { class: "btn sec", type: "button", onclick: () => save(false) }, "Valider le tracé"))));
+  // Les sommets de la zone se chargent pendant que la fenêtre est ouverte : on rafraîchit la liste quand il y en a de nouveaux.
+  let lastN = peaks.size;
+  const iv = setInterval(() => { if (!m.isConnected) { clearInterval(iv); return; } if (peaks.size !== lastN) { lastN = peaks.size; render(); } }, 2500);
+  let saved = false, deferred = false, finished = false;
+  const finish = () => { if (finished) return; finished = true; clearInterval(iv); if (!saved && gpxLayer) { map.removeLayer(gpxLayer); gpxLayer = null; } if (opts.done) opts.done(saved); };
+  const origRemove = m.remove.bind(m);
+  m.remove = () => { origRemove(); if (!deferred) finish(); };
   const save = needPeaks => {
     const sel = rows.filter(r => r.cb.checked);
     if (!date.value) { toast("Indique la date."); return; }
@@ -1640,13 +1663,15 @@ function openGpxImport(g) {
     const tid = uid();
     state.tracks = state.tracks || {};
     state.tracks[tid] = { id: tid, name: g.name || note.value.trim() || "Sortie", date: date.value, link: link.value.trim(), pts: simplifyTrack(g.pts), photos: rando.photos, with: parseWith(who.inp.value), stats: g.stats };
+    if (opts.stravaId) state.tracks[tid].stravaId = String(opts.stravaId);
     const made = [];
     for (const r of sel) { const v = normVisit({ date: date.value, comment: note.value.trim(), link: link.value.trim(), track: tid }); ensureRec(r.p).visits.push(v); if (isRealPeak(r.p)) made.push({ p: r.p, v }); }
     if (gpxLayer) { map.removeLayer(gpxLayer); gpxLayer = null; }
+    saved = true; deferred = made.length > 0;
     mutate(); m.remove();
     toast(sel.length ? sel.length + " visite(s) et le tracé enregistrés ✔" : "Tracé enregistré ✔");
     showTrack(tid);
-    if (made.length) openSummitReview(made);
+    if (made.length) openSummitReview(made, finish); else finish();
   };
 }
 /* Deuxième fenêtre après l'import : noter les sommets traversés (pas les cols ni les refuges) et ajouter des photos. */
@@ -1658,7 +1683,7 @@ const isRealPeak = p => {
   if (a === undefined && /trou de la mouche/i.test(p.name || "")) return true; // exception demandée par Hugo (modifiable dans la fiche)
   return baseIsPeak(p);
 };
-function openSummitReview(items) {
+function openSummitReview(items, onClose) {
   const mkThumbs = () => el("div", {});
   const addPhotos = async (files, arr, thumbs) => {
     for (const f of files) {
@@ -1689,7 +1714,148 @@ function openSummitReview(items) {
         m.remove(); toast("Sommets enregistrés ✔");
       } }, "Enregistrer"), " ",
       el("button", { class: "btn sec", type: "button", onclick: () => m.remove() }, "Plus tard"))));
+  if (onClose) { const o = m.remove.bind(m); m.remove = () => { o(); onClose(); }; }
 }
+/* ========================= Strava =========================
+   L'appli ne parle jamais directement à Strava : tout passe par la fonction Supabase « strava » (supabase/functions/strava/index.ts),
+   qui garde le secret Strava côté serveur. Ici : connexion, liste des nouvelles activités, import du tracé et des photos. */
+const STRAVA_FOOT = ["Hike", "Walk", "Run", "TrailRun", "Snowshoe", "BackcountrySki", "NordicSki", "Mountaineering"];
+let stravaOn = localStorage.getItem("mhwStrava") === "1", stravaAutoDone = false;
+async function stravaCall(body, asBlob) {
+  if (!sb || !session) throw new Error("Connecte-toi d'abord à ton compte (bouton « Compte »).");
+  const { data } = await sb.auth.getSession();
+  const tok = data && data.session ? data.session.access_token : "";
+  const r = await fetch(CFG.SUPABASE_URL + "/functions/v1/strava", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + tok, apikey: CFG.SUPABASE_KEY }, body: JSON.stringify(body) });
+  if (!r.ok) {
+    let msg = ""; try { const j = await r.json(); msg = j.error || j.message || ""; } catch (e) { /* pas de détail */ }
+    if (r.status === 404 && !msg) msg = "La fonction « strava » n'est pas encore installée dans Supabase.";
+    const err = new Error(msg || "Erreur " + r.status); err.status = r.status; throw err;
+  }
+  return asBlob ? r.blob() : r.json();
+}
+const stravaSet = on => { stravaOn = on; localStorage.setItem("mhwStrava", on ? "1" : "0"); };
+function stravaConnect() {
+  const q = new URLSearchParams({ client_id: CFG.STRAVA_CLIENT_ID, response_type: "code", redirect_uri: location.origin + location.pathname, approval_prompt: "auto", scope: "read,activity:read_all", state: "mhwstrava" });
+  location.href = "https://www.strava.com/oauth/authorize?" + q;
+}
+/* Retour de Strava (le code a été mis de côté au chargement de la page) : on l'échange contre l'accès, côté serveur. */
+async function stravaFinishConnect(p) {
+  if (p.error || !p.code) { toast("Connexion à Strava annulée.", 5000); return; }
+  toast("Connexion à Strava…", 8000);
+  try {
+    await stravaCall({ action: "exchange", code: p.code, scope: p.scope });
+    stravaSet(true); toast("Strava connecté ✔", 4000);
+    await stravaOffer(true, 60);
+  } catch (e) { console.error(e); toast("⚠ Strava : " + (e.message || e), 10000); }
+}
+async function stravaStartup() {
+  if (stravaAutoDone) return; stravaAutoDone = true;
+  const raw = sessionStorage.getItem("mhwStravaPending");
+  if (raw) { sessionStorage.removeItem("mhwStravaPending"); let p = null; try { p = JSON.parse(raw); } catch (e) { /* ignoré */ } if (p) { await stravaFinishConnect(p); return; } }
+  if (!stravaOn || !CFG.STRAVA_CLIENT_ID) return;
+  try { await stravaOffer(false, 45); } catch (e) { console.warn("Strava :", e); }
+}
+const stravaLink = id => "https://www.strava.com/activities/" + id;
+/* Activité déjà dans l'appli ? (importée par ici, ou à la main avec le lien Strava, ou même jour + même départ) */
+function stravaKnown(a) {
+  const day = String(a.start_date_local || "").slice(0, 10);
+  for (const t of Object.values(state.tracks || {})) {
+    if (t.stravaId && t.stravaId === String(a.id)) return true;
+    if (t.link && t.link.includes("/activities/" + a.id)) return true;
+    if (day && t.date === day && a.start_latlng && t.pts && t.pts[0] && distM(t.pts[0][0], t.pts[0][1], a.start_latlng[0], a.start_latlng[1]) < 500) return true;
+  }
+  return false;
+}
+/* Cherche les activités Strava des X derniers jours. manual=false : lancement de l'appli, on ne dit rien s'il n'y a rien de nouveau. */
+async function stravaOffer(manual, days, sinceDate) {
+  const after = sinceDate ? Math.floor(Date.parse(sinceDate + "T00:00:00") / 1000) : Math.floor(Date.now() / 1000 - days * 86400);
+  const res = await stravaCall({ action: "list", after });
+  if (!res.connected) { stravaSet(false); if (manual) toast("Strava n'est pas connecté.", 5000); return; }
+  stravaSet(true);
+  const ignored = new Set(state.stravaIgnored || []);
+  const acts = (res.activities || []).filter(a => a.start_latlng).map(a => Object.assign({}, a, { known: stravaKnown(a), ign: ignored.has(String(a.id)), foot: STRAVA_FOOT.includes(a.sport_type) }));
+  const fresh = acts.filter(a => !a.known && !a.ign && a.foot);
+  if (!manual && !fresh.length) return;
+  if (manual && !acts.length) { toast("Aucune activité Strava trouvée sur cette période."); return; }
+  openStravaList(acts, manual);
+}
+function openStravaList(acts, manual) {
+  const allBox = el("input", { type: "checkbox" });
+  const box = el("div", {});
+  const rows = [];
+  const draw = () => {
+    box.textContent = ""; rows.length = 0;
+    const shown = acts.filter(a => manual ? (allBox.checked || (!a.known && !a.ign && a.foot)) : (!a.known && !a.ign && a.foot));
+    if (!shown.length) box.append(el("p", { class: "meta" }, "Rien de nouveau à afficher (coche « Inclure… » pour voir aussi les autres)."));
+    for (const a of shown) {
+      const cb = el("input", { type: "checkbox" }); cb.checked = !a.known && !a.ign && a.foot;
+      rows.push({ cb, a });
+      const km = (a.distance / 1000).toFixed(1) + " km", up = a.total_elevation_gain != null ? " · +" + Math.round(a.total_elevation_gain) + " m" : "";
+      box.append(el("label", { style: "display:flex;gap:8px;align-items:flex-start;margin:6px 0" }, cb, el("span", {},
+        el("b", {}, a.name || "Activité"), " ", el("span", { class: "meta" }, String(a.start_date_local || "").slice(0, 10) + " · " + km + up + (a.photo_count ? " · 📷 " + a.photo_count : "") + " · " + (a.sport_type || "")),
+        a.known ? el("span", { class: "meta" }, " — déjà dans l'appli") : a.ign ? el("span", { class: "meta" }, " — ignorée") : "")));
+    }
+  };
+  allBox.addEventListener("change", draw);
+  const sel = () => rows.filter(r => r.cb.checked).map(r => r.a);
+  const m = modal("Strava : " + (manual ? "tes activités" : "nouvelles activités"), el("div", { class: "pp" },
+    el("p", { class: "meta" }, manual ? "Coche les activités à importer. Chacune ouvrira la fenêtre d'import habituelle, déjà remplie (tracé, date, lien et photos de Strava)." : "Ces activités sont enregistrées sur Strava mais pas encore dans l'appli. Veux-tu les importer ?"),
+    manual ? el("label", { style: "display:flex;gap:8px;align-items:center" }, allBox, "Inclure les activités déjà importées / ignorées et les autres sports") : "",
+    box,
+    el("div", { class: "actions" },
+      el("button", { class: "btn", type: "button", onclick: () => { const s = sel(); if (!s.length) { toast("Coche au moins une activité."); return; } m.remove(); stravaImportMany(s); } }, "Importer la sélection"), " ",
+      el("button", { class: "btn sec", type: "button", onclick: () => { const s = sel(); if (!s.length) { toast("Coche au moins une activité."); return; } state.stravaIgnored = [...new Set([...(state.stravaIgnored || []), ...s.map(a => String(a.id))])]; mutate(); m.remove(); toast(s.length + " activité(s) ne seront plus proposées."); } }, "Ne plus proposer celles cochées"), " ",
+      el("button", { class: "btn sec", type: "button", onclick: () => m.remove() }, "Plus tard"))));
+  draw();
+}
+async function stravaImportMany(items) {
+  for (let i = 0; i < items.length; i++) {
+    const a = items[i], tag = items.length > 1 ? " (" + (i + 1) + "/" + items.length + ")" : "";
+    toast("Strava : récupération de « " + (a.name || "activité") + " »" + tag + "…", 30000);
+    let d;
+    try { d = await stravaCall({ action: "activity", id: a.id }); }
+    catch (e) { console.error(e); toast("⚠ Strava : " + (e.message || e), 9000); continue; }
+    if (!d.latlng || d.latlng.length < 2) { toast("« " + (a.name || "Activité") + " » n'a pas de tracé GPS : ignorée.", 6000); continue; }
+    const t0 = Date.parse(d.start_date), tm = d.time || [], al = d.altitude || [];
+    const pts = d.latlng.map((ll, k) => ({ lat: ll[0], lon: ll[1], t: tm[k] != null && isFinite(t0) ? new Date(t0 + tm[k] * 1000).toISOString() : "", e: al[k] != null ? al[k] : null }));
+    const photos = [];
+    for (const u of (d.photos || []).slice(0, 30)) {
+      try { photos.push(await addPhotoFile(await stravaCall({ action: "photo", url: u }, true))); } catch (e) { console.warn("photo Strava", e); }
+    }
+    $("#toast").style.display = "none";
+    const g = { pts, name: d.name || a.name || "", date: String(d.start_date_local || a.start_date_local || "").slice(0, 10), stats: trackStats(pts) };
+    await new Promise(res => openGpxImport(g, { stravaId: a.id, link: stravaLink(a.id), photos, done: res }));
+  }
+}
+function openStrava() {
+  if (!sb || !session) { toast("Connecte-toi d'abord à ton compte (bouton « Compte »)."); return; }
+  if (!CFG.STRAVA_CLIENT_ID) { modal("Strava", el("p", {}, "L'import Strava n'est pas encore activé : il manque la configuration (identifiant de l'application Strava dans config.js).")); return; }
+  const body = el("div", { class: "pp" }, el("p", { class: "meta" }, "Vérification…"));
+  const m = modal("Strava", body);
+  stravaCall({ action: "status" }).then(st => {
+    body.textContent = "";
+    if (!st.connected) {
+      stravaSet(false);
+      body.append(el("p", {}, "Connecte ton compte Strava une fois : ensuite, à chaque lancement de l'appli, les nouvelles activités te sont proposées (tracé + photos)."),
+        el("p", {}, el("button", { class: "btn", type: "button", onclick: stravaConnect }, "Connecter mon compte Strava")));
+      return;
+    }
+    stravaSet(true);
+    const since = el("input", { type: "date", value: new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10) });
+    body.append(el("p", {}, "Connecté à Strava", st.athlete ? " : " : "", st.athlete ? el("b", {}, st.athlete) : ""),
+      el("label", {}, "Chercher les activités depuis le"), since,
+      el("p", {}, el("button", { class: "btn", type: "button", onclick: async () => {
+        if (!since.value) { toast("Choisis une date."); return; }
+        toast("Lecture de Strava…", 15000);
+        try { m.remove(); await stravaOffer(true, 0, since.value); } catch (e) { console.error(e); toast("⚠ Strava : " + (e.message || e), 9000); }
+      } }, "Voir mes activités")),
+      el("p", {}, el("button", { class: "btn red small", type: "button", onclick: async () => {
+        if (!confirm("Déconnecter Strava ? (tes sorties déjà importées restent dans l'appli)")) return;
+        try { await stravaCall({ action: "disconnect" }); stravaSet(false); m.remove(); toast("Strava déconnecté."); } catch (e) { toast("⚠ " + (e.message || e), 8000); }
+      } }, "Déconnecter Strava")));
+  }).catch(e => { body.textContent = ""; body.append(el("p", {}, "⚠ " + (e.message || e))); });
+}
+$("#bStrava").addEventListener("click", openStrava);
 $("#bGpx").addEventListener("click", () => $("#gpxFile").click());
 $("#gpxFile").addEventListener("change", async e => {
   const f = e.target.files[0]; e.target.value = ""; if (!f) return;
