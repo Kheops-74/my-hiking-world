@@ -110,11 +110,6 @@ td,th{border-bottom:1px solid #eee;padding:5px 6px;text-align:left}
 .pgrid .x{position:absolute;top:4px;right:4px;padding:0 6px}
 .legend{background:#fff;padding:6px 8px;border-radius:8px;font-size:12px;box-shadow:0 1px 5px rgba(0,0,0,.3);line-height:1.5}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px}
-.viewtog{background:#fff;border-radius:8px;box-shadow:0 1px 5px rgba(0,0,0,.35);overflow:hidden;display:flex;flex-direction:column}
-.viewtog button{border:0;background:#fff;padding:8px 10px;font-size:13px;font-weight:600;text-align:left;cursor:pointer;color:#222;min-height:36px;display:flex;gap:6px;align-items:center}
-.viewtog button+button{border-top:1px solid #ddd}
-.viewtog button.off{color:#999;background:#f1f1f1;text-decoration:line-through}
-.viewtog button .ck{display:inline-block;width:16px;text-align:center}
 @media (max-width:760px){
  header{padding:4px 8px;gap:4px 6px} header button,header select,header input{padding:4px 8px;font-size:13px} header .brand{font-size:14px}
  header input{width:120px}
@@ -135,6 +130,7 @@ td,th{border-bottom:1px solid #eee;padding:5px 6px;text-align:left}
     <option value="done">Réalisés</option>
     <option value="todo">À faire</option>
     <option value="prio">Prioritaires</option>
+    <option value="none">Masquer les points (tracés seuls)</option>
   </select>
   <button id="bStats">Statistiques</button>
   <button id="bGallery">Galerie</button>
@@ -423,34 +419,25 @@ function simplifyTrack(pts) {
 }
 const tracksLayer = L.layerGroup().addTo(map); layersCtl.addOverlay(tracksLayer, "Mes tracés");
 const trackLines = new Map(); let tracksSig = "";
-/* ===== Afficher / masquer les points (sommets, cols, refuges) et les tracés ===== */
+/* ===== Masquer les points (menu « Tous les points ») et les tracés (menu des couches en haut à droite) ===== */
 (function () {
   const KEY_P = "mhwShowPoints", KEY_T = "mhwShowTracks";
   const rd = k => { try { return localStorage.getItem(k) !== "0"; } catch { return true; } };
   const wr = (k, v) => { try { localStorage.setItem(k, v ? "1" : "0"); } catch {} };
-  const ctl = L.control({ position: "topleft" });
-  let bP, bT;
-  ctl.onAdd = () => {
-    const d = L.DomUtil.create("div", "viewtog");
-    bP = L.DomUtil.create("button", "", d); bP.type = "button"; bP.title = "Afficher ou masquer les sommets, cols et refuges (points de couleur)";
-    bT = L.DomUtil.create("button", "", d); bT.type = "button"; bT.title = "Afficher ou masquer mes tracés";
-    L.DomEvent.disableClickPropagation(d);
-    bP.onclick = () => { map.hasLayer(cluster) ? map.removeLayer(cluster) : map.addLayer(cluster); };
-    bT.onclick = () => { map.hasLayer(tracksLayer) ? map.removeLayer(tracksLayer) : map.addLayer(tracksLayer); };
-    return d;
-  };
-  ctl.addTo(map);
+  const sel = $("#filter");
   layersCtl.addOverlay(cluster, "Sommets, cols, refuges");
   function sync() {
-    const p = map.hasLayer(cluster), t = map.hasLayer(tracksLayer);
-    bP.className = p ? "" : "off"; bT.className = t ? "" : "off";
-    bP.innerHTML = '<span class="ck">' + (p ? "☑" : "☐") + '</span>📍 Points';
-    bT.innerHTML = '<span class="ck">' + (t ? "☑" : "☐") + '</span>🥾 Tracés';
+    const p = map.hasLayer(cluster);
+    if (!p) sel.value = "none"; else if (sel.value === "none") sel.value = "all";
     legend.getContainer().style.display = p ? "" : "none";
   }
+  sel.addEventListener("change", () => {
+    if (sel.value === "none") { if (map.hasLayer(cluster)) map.removeLayer(cluster); }
+    else if (!map.hasLayer(cluster)) map.addLayer(cluster);
+  });
   map.on("layeradd layerremove", e => {
     if (e.layer === cluster) { wr(KEY_P, map.hasLayer(cluster)); sync(); }
-    else if (e.layer === tracksLayer) { wr(KEY_T, map.hasLayer(tracksLayer)); sync(); }
+    else if (e.layer === tracksLayer) wr(KEY_T, map.hasLayer(tracksLayer));
   });
   if (!rd(KEY_P)) map.removeLayer(cluster);
   if (!rd(KEY_T)) map.removeLayer(tracksLayer);
@@ -624,7 +611,7 @@ function passFilter(id) {
   const min = minEleValue();
   if (min > 0) { const p = peaks.get(id) || state.peaks[id]; if (!p || p.ele == null || p.ele < min) return false; }
   const f = $("#filter").value;
-  return f === "all" || (f === "done" && isDone(id)) || (f === "todo" && !isDone(id)) || (f === "prio" && isPrio(id));
+  return f === "all" || f === "none" || (f === "done" && isDone(id)) || (f === "todo" && !isDone(id)) || (f === "prio" && isPrio(id));
 }
 function upsertPeak(p) {
   const old = peaks.get(p.id);
