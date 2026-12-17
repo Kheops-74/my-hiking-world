@@ -1599,7 +1599,7 @@ function openGpxImport(g) {
   map.fitBounds(gpxLayer.getBounds(), { padding: [30, 30] });
   const date = el("input", { type: "date", value: g.date });
   const link = el("input", { type: "url", placeholder: "Lien Strava (facultatif) https://www.strava.com/activities/…" });
-  const note = el("input", { type: "text", value: g.name, placeholder: "Commentaire" });
+  const note = el("input", { type: "text", value: "", placeholder: "Commentaire (facultatif, laissé vide par défaut)" });
   const list = el("div", {});
   const rows = [];
   const who = withInput([]);
