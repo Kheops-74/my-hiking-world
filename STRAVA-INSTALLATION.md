@@ -20,6 +20,6 @@ Supabase > SQL Editor > New query : coller le bloc « Strava » à la fin de `su
 
 ## 4. Dans l'appli
 Compte (connecté) > bouton **Strava** > « Connecter mon compte Strava » > Autoriser. Ensuite, à chaque lancement,
-les nouvelles activités à pied (rando, marche, course, trail…) sont proposées avec leur tracé et leurs photos.
+les nouvelles activités à pied (rando et trail) sont proposées avec leur tracé et leurs photos.
 
 Remarque : une application Strava toute neuve ne peut connecter qu'**un seul** athlète (le propriétaire) tant que Strava n'a pas validé une demande d'extension.

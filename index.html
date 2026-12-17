@@ -1719,7 +1719,7 @@ function openSummitReview(items, onClose) {
 /* ========================= Strava =========================
    L'appli ne parle jamais directement à Strava : tout passe par la fonction Supabase « strava » (supabase/functions/strava/index.ts),
    qui garde le secret Strava côté serveur. Ici : connexion, liste des nouvelles activités, import du tracé et des photos. */
-const STRAVA_FOOT = ["Hike", "Walk", "Run", "TrailRun", "Snowshoe", "BackcountrySki", "NordicSki", "Mountaineering"];
+const STRAVA_FOOT = ["Hike", "TrailRun"]; // seulement randonnée et trail (choix de Hugo)
 let stravaOn = localStorage.getItem("mhwStrava") === "1", stravaAutoDone = false;
 async function stravaCall(body, asBlob) {
   if (!sb || !session) throw new Error("Connecte-toi d'abord à ton compte (bouton « Compte »).");
@@ -1801,7 +1801,7 @@ function openStravaList(acts, manual) {
   const sel = () => rows.filter(r => r.cb.checked).map(r => r.a);
   const m = modal("Strava : " + (manual ? "tes activités" : "nouvelles activités"), el("div", { class: "pp" },
     el("p", { class: "meta" }, manual ? "Coche les activités à importer. Chacune ouvrira la fenêtre d'import habituelle, déjà remplie (tracé, date, lien et photos de Strava)." : "Ces activités sont enregistrées sur Strava mais pas encore dans l'appli. Veux-tu les importer ?"),
-    manual ? el("label", { style: "display:flex;gap:8px;align-items:center" }, allBox, "Inclure les activités déjà importées / ignorées et les autres sports") : "",
+    manual ? el("label", { style: "display:flex;gap:8px;align-items:center" }, allBox, "Inclure aussi les activités déjà importées / ignorées et les autres sports (marche, course, vélo…)") : "",
     manual ? el("p", {}, el("button", { class: "btn sec small", type: "button", onclick: () => { rows.forEach(r => r.cb.checked = true); } }, "Tout cocher"), " ",
       el("button", { class: "btn sec small", type: "button", onclick: () => { rows.forEach(r => r.cb.checked = false); } }, "Tout décocher")) : "",
     box,
