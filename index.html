@@ -227,7 +227,8 @@ function normVisit(v) {
     comment: String(v.comment ?? v.commentaire ?? v.text ?? ""),
     photos: Array.isArray(v.photos ?? v.images) ? (v.photos ?? v.images).filter(x => typeof x === "string") : [],
     link: String(v.link ?? v.url ?? v.strava ?? ""),
-    track: v.track ? String(v.track) : ""
+    track: v.track ? String(v.track) : "",
+    edited: v.edited ? String(v.edited) : ""
   };
 }
 function normPeak(k, p) {
@@ -253,7 +254,7 @@ function normalizeAny(raw) {
   const out = { version: 3, updatedAt: raw.updatedAt || null, peaks: {}, tracks: {} };
   if (typeof raw.resetAt === "string") out.resetAt = raw.resetAt;
   if (raw.peaks && raw.tracks && typeof raw.tracks === "object") for (const [tid, t] of Object.entries(raw.tracks)) {
-    if (t && Array.isArray(t.pts) && t.pts.length > 1) out.tracks[tid] = { id: String(tid), name: String(t.name || ""), date: String(t.date || ""), link: String(t.link || ""), pts: t.pts, photos: Array.isArray(t.photos) ? t.photos.filter(x => typeof x === "string") : [], with: Array.isArray(t.with) ? t.with.map(String).filter(Boolean) : [], stats: t.stats && typeof t.stats === "object" ? t.stats : null };
+    if (t && Array.isArray(t.pts) && t.pts.length > 1) out.tracks[tid] = { id: String(tid), name: String(t.name || ""), date: String(t.date || ""), link: String(t.link || ""), pts: t.pts, photos: Array.isArray(t.photos) ? t.photos.filter(x => typeof x === "string") : [], with: Array.isArray(t.with) ? t.with.map(String).filter(Boolean) : [], stats: t.stats && typeof t.stats === "object" ? t.stats : null, note: String(t.note || ""), edited: String(t.edited || "") };
   }
   const entries = Array.isArray(map) ? map.map(p => [p && p.id, p]) : Object.entries(map);
   for (const [k, p] of entries) {
@@ -455,7 +456,7 @@ function openTrackSheet(tid) {
     addIn.value = ""; mutate(); drawPh();
   });
   drawPh();
-  const comment = visits.map(x => x.v.comment).find(c => c);
+  const comment = visits.map(x => x.v.comment).find(c => c) || t.note || "";
   const m = modal(t.name || "Sortie", el("div", { class: "pp" },
     el("div", { class: "meta" }, (t.date ? new Date(t.date + "T12:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : "")),
     (t.with && t.with.length) ? el("p", {}, "👥 avec " + t.with.join(", ")) : "",
@@ -467,6 +468,7 @@ function openTrackSheet(tid) {
     t.link && safeUrl(t.link) ? el("p", {}, el("a", { href: safeUrl(t.link), target: "_blank", rel: "noopener noreferrer" }, "🔗 Activité Strava")) : "",
     el("div", { class: "actions" },
       el("button", { class: "btn", type: "button", onclick: () => { m.remove(); showTrack(tid); } }, "Voir sur la carte"), " ",
+      el("button", { class: "btn", type: "button", onclick: () => { m.remove(); openTrackEdit(tid); } }, "✏ Modifier la sortie"), " ",
       el("button", { class: "btn red small", type: "button", onclick: () => {
         if (!confirm("Supprimer ce tracé ? (les visites des sommets restent)")) return;
         for (const r of Object.values(state.peaks)) for (const v of r.visits) if (v.track === tid) v.track = "";
@@ -479,6 +481,83 @@ function showTrack(tid) {
   const ln = trackLines.get(tid); if (!ln) return;
   map.closePopup(); map.fitBounds(ln.getBounds(), { padding: [40, 40] }); ln.setStyle({ weight: 6, opacity: 1 }); ln.bringToFront();
   setTimeout(() => ln.setStyle({ weight: 3, opacity: .8 }), 4000);
+}
+/* Modifier une visite (date, note, commentaire, lien, photos). Chaque modification est horodatée pour que la synchro garde la version la plus récente. */
+function openVisitEdit(pid, vid) {
+  const r = state.peaks[pid], v = r && r.visits.find(x => x.id === vid); if (!v) return;
+  const p = peakInfo(pid) || r;
+  const date = el("input", { type: "date", value: v.date || "" }), rating = el("input", { type: "number", min: 0, max: 10, step: 0.5, placeholder: "/10", value: v.rating == null ? "" : v.rating });
+  const comment = el("textarea", { placeholder: "Commentaire…" }); comment.value = v.comment || "";
+  const link = el("input", { type: "url", placeholder: "https://www.strava.com/activities/…", value: v.link || "" });
+  const photos = [...v.photos], grid = el("div", { class: "pgrid" }), addIn = el("input", { type: "file", accept: "image/*", multiple: true });
+  const drawPh = () => { grid.textContent = ""; photos.forEach((src, i) => grid.append(el("div", { class: "ph" }, phImg(src, { alt: "photo" }),
+    el("button", { class: "btn red small x", type: "button", title: "Retirer cette photo", onclick: () => { photos.splice(i, 1); drawPh(); } }, "×")))); };
+  addIn.addEventListener("change", async () => {
+    for (const f of addIn.files) { try { photos.push(await addPhotoFile(f)); } catch (e) { toast("Photo non enregistrée : " + f.name); } }
+    addIn.value = ""; drawPh();
+  });
+  drawPh();
+  const hasTrack = v.track && state.tracks[v.track];
+  const m = modal("Modifier la visite", el("div", { class: "pp" },
+    el("div", { class: "meta" }, (p.name || "(sans nom)") + (p.ele != null ? " · " + p.ele + " m" : "")),
+    hasTrack ? el("p", {}, el("button", { class: "btn sec small", type: "button", onclick: () => { m.remove(); openTrackEdit(v.track); } }, "✏ Modifier plutôt toute la sortie (nom, avec qui, distance…)")) : "",
+    el("div", { class: "row" }, el("div", {}, el("label", {}, "Date"), date), el("div", {}, el("label", {}, "Note /10"), rating)),
+    el("label", {}, "Commentaire"), comment, el("label", {}, "Lien Strava / itinéraire"), link,
+    el("label", {}, "Photos"), grid, addIn,
+    el("div", { class: "actions" },
+      el("button", { class: "btn", type: "button", onclick: () => {
+        if (!date.value) { toast("Indique la date de la visite."); return; }
+        if (link.value.trim() && !safeUrl(link.value.trim())) { toast("Le lien doit commencer par http:// ou https://"); return; }
+        const n = rating.value === "" || isNaN(+rating.value) ? null : Math.max(0, Math.min(10, +rating.value));
+        Object.assign(v, { date: date.value, rating: n, comment: comment.value.trim(), link: link.value.trim(), photos, edited: new Date().toISOString() });
+        mutate(); m.remove(); setTimeout(() => rePopup(pid), 0); toast("Visite modifiée ✔");
+      } }, "Enregistrer"), " ",
+      el("button", { class: "btn sec", type: "button", onclick: () => m.remove() }, "Annuler"))));
+}
+/* Modifier une sortie (tracé importé) : nom, date, avec qui, lien, commentaire, distance / D+, note de chaque sommet. Les photos se gèrent dans la fiche de la sortie. */
+function openTrackEdit(tid) {
+  const t = state.tracks[tid]; if (!t) return;
+  const visits = []; for (const r of Object.values(state.peaks)) for (const v of r.visits) if (v.track === tid) visits.push({ r, v });
+  const st = t.stats || {}; let dist0 = st.dist;
+  if (dist0 == null) { let d = 0; for (let i = 1; i < t.pts.length; i++) d += distM(t.pts[i - 1][0], t.pts[i - 1][1], t.pts[i][0], t.pts[i][1]); dist0 = Math.round(d); }
+  const kmTxt = (dist0 / 1000).toFixed(1), upTxt = st.up != null ? String(st.up) : "", downTxt = st.down != null ? String(st.down) : "";
+  const oldComment = visits.map(x => x.v.comment).find(c => c) || t.note || "";
+  const name = el("input", { type: "text", value: t.name || "" }), date = el("input", { type: "date", value: t.date || "" });
+  const link = el("input", { type: "url", placeholder: "https://www.strava.com/activities/…", value: t.link || "" });
+  const who = withInput(t.with), note = el("textarea", { placeholder: "Commentaire…" }); note.value = oldComment;
+  const km = el("input", { type: "number", min: 0, step: 0.1, value: kmTxt }), up = el("input", { type: "number", min: 0, step: 1, placeholder: "m", value: upTxt }), down = el("input", { type: "number", min: 0, step: 1, placeholder: "m", value: downTxt });
+  const rows = visits.map(x => ({ x, inp: el("input", { type: "number", min: 0, max: 10, step: 0.5, placeholder: "/10", style: "width:80px", value: x.v.rating == null ? "" : x.v.rating }) }));
+  const back = () => { m.remove(); openTrackSheet(tid); };
+  const m = modal("Modifier la sortie", el("div", { class: "pp" },
+    el("label", {}, "Nom de la sortie"), name,
+    el("div", { class: "row" }, el("div", {}, el("label", {}, "Date"), date), el("div", {}, el("label", {}, "Distance (km)"), km)),
+    el("div", { class: "row" }, el("div", {}, el("label", {}, "Dénivelé + (m)"), up), el("div", {}, el("label", {}, "Dénivelé − (m)"), down)),
+    el("label", {}, "Avec qui"), who.inp, who.dl,
+    el("label", {}, "Lien Strava"), link, el("label", {}, "Commentaire"), note,
+    rows.length ? el("div", {}, el("hr"), el("b", {}, "Notes des sommets, cols et refuges de la sortie"),
+      ...rows.map(({ x, inp }) => el("label", { style: "display:flex;gap:8px;align-items:center;margin:6px 0" }, inp, (x.r.name || "(sans nom)") + (x.r.ele != null ? " · " + x.r.ele + " m" : "")))) : "",
+    el("div", { class: "actions" },
+      el("button", { class: "btn", type: "button", onclick: () => {
+        if (!date.value) { toast("Indique la date de la sortie."); return; }
+        if (link.value.trim() && !safeUrl(link.value.trim())) { toast("Le lien doit commencer par http:// ou https://"); return; }
+        const now = new Date().toISOString(), oldDate = t.date, oldLink = t.link, newNote = note.value.trim();
+        for (const { x, inp } of rows) {
+          const v = x.v; let ch = false;
+          if (v.date === oldDate && v.date !== date.value) { v.date = date.value; ch = true; }
+          if (v.link === oldLink && v.link !== link.value.trim()) { v.link = link.value.trim(); ch = true; }
+          if ((v.comment || "") === oldComment && v.comment !== newNote) { v.comment = newNote; ch = true; }
+          const n = inp.value === "" || isNaN(+inp.value) ? null : Math.max(0, Math.min(10, +inp.value));
+          if (n !== v.rating) { v.rating = n; ch = true; }
+          if (ch) v.edited = now;
+        }
+        const stats = Object.assign({}, t.stats || {});
+        if (km.value !== kmTxt && km.value !== "" && +km.value >= 0) stats.dist = Math.round(+km.value * 1000); else if (stats.dist == null) stats.dist = dist0;
+        if (up.value !== upTxt) { if (up.value === "") delete stats.up; else stats.up = Math.round(+up.value); }
+        if (down.value !== downTxt) { if (down.value === "") delete stats.down; else stats.down = Math.round(+down.value); }
+        Object.assign(t, { name: name.value.trim() || "Sortie", date: date.value, link: link.value.trim(), with: parseWith(who.inp.value), note: rows.length ? "" : newNote, stats, edited: now });
+        mutate(); m.remove(); for (const { x } of rows) rePopup(x.r.id); openTrackSheet(tid); toast("Sortie modifiée ✔");
+      } }, "Enregistrer"), " ",
+      el("button", { class: "btn sec", type: "button", onclick: back }, "Annuler"))));
 }
 function gcTrack(tid) {
   if (!tid || !state.tracks || !state.tracks[tid]) return;
@@ -811,10 +890,12 @@ function buildPopup(id) {
     const link = v.link && safeUrl(v.link);
     box.append(el("div", { class: "h" },
       el("span", {}, (v.date || "date inconnue") + (v.rating != null ? " · " + v.rating + "/10" : "")),
-      el("button", { class: "btn red small", type: "button", onclick: () => {
-        if (!confirm("Supprimer cette visite ?")) return;
-        r.visits = r.visits.filter(x => x.id !== v.id); gcTrack(v.track); cleanupRec(id); mutate(); setTimeout(() => rePopup(id), 0);
-      } }, "Supprimer")));
+      el("span", { style: "white-space:nowrap" },
+        el("button", { class: "btn sec small", type: "button", onclick: () => openVisitEdit(id, v.id) }, "✏ Modifier"), " ",
+        el("button", { class: "btn red small", type: "button", onclick: () => {
+          if (!confirm("Supprimer cette visite ?")) return;
+          r.visits = r.visits.filter(x => x.id !== v.id); gcTrack(v.track); cleanupRec(id); mutate(); setTimeout(() => rePopup(id), 0);
+        } }, "Supprimer"))));
     if (v.track && state.tracks[v.track]) box.append(el("div", {}, el("button", { class: "btn sec small", type: "button", onclick: () => openTrackSheet(v.track) }, "🗺 Fiche de la sortie")));
     if (v.comment) box.append(el("div", {}, v.comment));
     if (link) box.append(el("div", {}, el("a", { href: link, target: "_blank", rel: "noopener noreferrer" }, "🔗 Activité / itinéraire")));
@@ -1155,14 +1236,19 @@ function updateBadge() {
 function mergeStates(a, b) { // union : jamais de perte (priorité = OU, visites fusionnées par identifiant)
   const out = { version: 3, updatedAt: new Date().toISOString(), peaks: {}, tracks: {} };
   const ra = [a.resetAt, b.resetAt].filter(Boolean).sort().pop(); if (ra) out.resetAt = ra;
-  for (const src of [a, b]) for (const [tid, t] of Object.entries(src.tracks || {})) { if (!out.tracks[tid]) out.tracks[tid] = JSON.parse(JSON.stringify(t)); else { const o = out.tracks[tid]; o.photos = o.photos || []; for (const ph of (t.photos || [])) if (!o.photos.includes(ph)) o.photos.push(ph); for (const w of (t.with || [])) if (!(o.with = o.with || []).includes(w)) o.with.push(w); } }
+  for (const src of [a, b]) for (const [tid, t] of Object.entries(src.tracks || {})) { if (!out.tracks[tid]) out.tracks[tid] = JSON.parse(JSON.stringify(t)); else { const o = out.tracks[tid]; o.photos = o.photos || []; for (const ph of (t.photos || [])) if (!o.photos.includes(ph)) o.photos.push(ph);
+    // Modification faite avec « Modifier » : la version la plus récente l'emporte ; sinon on garde l'union comme avant.
+    const tn = t.edited || "", on = o.edited || "";
+    if (tn > on) { for (const f of ["name", "date", "link", "note", "stats"]) o[f] = t[f] == null ? o[f] : JSON.parse(JSON.stringify(t[f])); o.with = (t.with || []).slice(); o.edited = tn; }
+    else if (!tn && !on) for (const w of (t.with || [])) if (!(o.with = o.with || []).includes(w)) o.with.push(w); } }
   for (const src of [a, b]) for (const [id, p] of Object.entries(src.peaks)) {
     const o = out.peaks[id];
     if (!o) { out.peaks[id] = JSON.parse(JSON.stringify(p)); continue; }
     o.priority = o.priority || p.priority; if (p.asPeak) o.asPeak = true;
     for (const f of ["name", "ele", "type", "lat", "lon", "sac", "country", "region"]) if (o[f] == null || o[f] === "") o[f] = p[f];
     const ids = new Set(o.visits.map(v => v.id));
-    for (const v of p.visits) { if (!ids.has(v.id)) o.visits.push(v); else { const ov = o.visits.find(x => x.id === v.id); for (const ph of v.photos) if (!ov.photos.includes(ph)) ov.photos.push(ph); } }
+    for (const v of p.visits) { if (!ids.has(v.id)) o.visits.push(v); else { const ov = o.visits.find(x => x.id === v.id); for (const ph of v.photos) if (!ov.photos.includes(ph)) ov.photos.push(ph);
+      if ((v.edited || "") > (ov.edited || "")) { for (const f of ["date", "rating", "comment", "link"]) ov[f] = v[f]; ov.edited = v.edited; } } }
   }
   return out;
 }
