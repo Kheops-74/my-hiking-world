@@ -1781,6 +1781,7 @@ async function stravaOffer(manual, days, sinceDate) {
 }
 function openStravaList(acts, manual) {
   const allBox = el("input", { type: "checkbox" });
+  const bulkPh = el("input", { type: "checkbox" }), bulkPk = el("input", { type: "checkbox" }); bulkPh.checked = bulkPk.checked = true;
   const box = el("div", {});
   const rows = [];
   const draw = () => {
@@ -1801,7 +1802,13 @@ function openStravaList(acts, manual) {
   const m = modal("Strava : " + (manual ? "tes activités" : "nouvelles activités"), el("div", { class: "pp" },
     el("p", { class: "meta" }, manual ? "Coche les activités à importer. Chacune ouvrira la fenêtre d'import habituelle, déjà remplie (tracé, date, lien et photos de Strava)." : "Ces activités sont enregistrées sur Strava mais pas encore dans l'appli. Veux-tu les importer ?"),
     manual ? el("label", { style: "display:flex;gap:8px;align-items:center" }, allBox, "Inclure les activités déjà importées / ignorées et les autres sports") : "",
+    manual ? el("p", {}, el("button", { class: "btn sec small", type: "button", onclick: () => { rows.forEach(r => r.cb.checked = true); } }, "Tout cocher"), " ",
+      el("button", { class: "btn sec small", type: "button", onclick: () => { rows.forEach(r => r.cb.checked = false); } }, "Tout décocher")) : "",
     box,
+    manual ? el("div", { class: "visit" }, el("b", {}, "⚡ Import en masse (sans fenêtre pour chaque sortie)"),
+      el("label", { style: "display:flex;gap:8px;align-items:center" }, bulkPh, "Récupérer aussi les photos"),
+      el("label", { style: "display:flex;gap:8px;align-items:center" }, bulkPk, "Ajouter les sommets / cols / refuges à moins de 150 m du tracé (plus lent)"),
+      el("p", {}, el("button", { class: "btn", type: "button", onclick: () => { const s = sel(); if (!s.length) { toast("Coche au moins une activité."); return; } if (!confirm("Importer " + s.length + " activité(s) d'un coup ? Garde cette page ouverte jusqu'à la fin.")) return; m.remove(); stravaBulk(s, bulkPh.checked, bulkPk.checked); } }, "Importer en masse la sélection"))) : "",
     el("div", { class: "actions" },
       el("button", { class: "btn", type: "button", onclick: () => { const s = sel(); if (!s.length) { toast("Coche au moins une activité."); return; } m.remove(); stravaImportMany(s); } }, "Importer la sélection"), " ",
       el("button", { class: "btn sec", type: "button", onclick: () => { const s = sel(); if (!s.length) { toast("Coche au moins une activité."); return; } state.stravaIgnored = [...new Set([...(state.stravaIgnored || []), ...s.map(a => String(a.id))])]; mutate(); m.remove(); toast(s.length + " activité(s) ne seront plus proposées."); } }, "Ne plus proposer celles cochées"), " ",
@@ -1827,6 +1834,62 @@ async function stravaImportMany(items) {
     await new Promise(res => openGpxImport(g, { stravaId: a.id, link: stravaLink(a.id), photos, done: res }));
   }
 }
+/* Import en masse : sans fenêtre, une activité après l'autre. Strava limite à 100 demandes / 15 min (≈ 30 activités) et 1000 / jour :
+   si la limite est atteinte on attend 15 min puis on reprend ; si c'est la limite du jour, on s'arrête (les sorties déjà faites ne seront pas reproposées). */
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function stravaLoadPeaksFor(pts) { // charge (si besoin) les sommets OSM autour du tracé ; renvoie true si toute la zone est connue
+  const bb = L.latLngBounds(pts.map(q => [q.lat, q.lon])).pad(0.02);
+  const need = cellsFor(bb).filter(c => !doneCells.has(c.key));
+  for (const c of need) { for (let k = 0; k < 2 && !doneCells.has(c.key); k++) await fetchCell(c); }
+  return need.every(c => doneCells.has(c.key));
+}
+async function stravaBulk(items, withPhotos, withPeaks) {
+  let stop = false;
+  const line = el("p", {}, "Démarrage…"), bar = el("progress", { max: items.length, value: 0, style: "width:100%" }), log = el("div", { class: "meta" });
+  const m = modal("Import Strava en masse", el("div", { class: "pp" }, el("p", { class: "meta" }, "Garde cette page ouverte. Tu peux la fermer avec « Arrêter » : ce qui est déjà importé reste enregistré."), line, bar, log,
+    el("p", {}, el("button", { class: "btn red small", type: "button", onclick: () => { stop = true; line.textContent = "Arrêt en cours…"; } }, "Arrêter"))));
+  m.querySelector(".close").onclick = () => { stop = true; m.remove(); };
+  const rep = { ok: 0, noPeaks: 0, fail: 0, photos: 0, visits: 0 }; let limitDay = false;
+  for (let i = 0; i < items.length && !stop; i++) {
+    const a = items[i], name = a.name || "activité";
+    line.textContent = (i + 1) + " / " + items.length + " : « " + name + " »"; bar.value = i;
+    let d = null, tries = 0;
+    while (!stop && !d) {
+      try { d = await stravaCall({ action: "activity", id: a.id }); }
+      catch (e) {
+        if (e.status === 429 && tries < 1) { // limite des 15 minutes : on patiente
+          tries++;
+          for (let s = 15 * 60; s > 0 && !stop; s--) { line.textContent = "Limite Strava atteinte : reprise dans " + Math.floor(s / 60) + " min " + String(s % 60).padStart(2, "0") + " s (" + (i + 1) + " / " + items.length + ")"; await sleep(1000); }
+          continue;
+        }
+        if (e.status === 429) limitDay = true;
+        console.error(e); rep.fail++; log.append(el("div", {}, "⚠ « " + name + " » : " + (e.message || e))); break;
+      }
+    }
+    if (limitDay) break;
+    if (!d || stop) continue;
+    if (!d.latlng || d.latlng.length < 2) { rep.fail++; log.append(el("div", {}, "« " + name + " » : pas de tracé GPS.")); continue; }
+    line.textContent = (i + 1) + " / " + items.length + " : « " + name + " » — enregistrement…";
+    const t0 = Date.parse(d.start_date), tm = d.time || [], al = d.altitude || [];
+    const pts = d.latlng.map((ll, k) => ({ lat: ll[0], lon: ll[1], t: tm[k] != null && isFinite(t0) ? new Date(t0 + tm[k] * 1000).toISOString() : "", e: al[k] != null ? al[k] : null }));
+    const photos = [];
+    if (withPhotos) for (const u of (d.photos || []).slice(0, 30)) { try { photos.push(await addPhotoFile(await stravaCall({ action: "photo", url: u }, true))); } catch (e) { console.warn("photo Strava", e); } }
+    let found = [], peaksOk = true;
+    if (withPeaks) { try { peaksOk = await stravaLoadPeaksFor(pts); } catch (e) { peaksOk = false; } if (peaksOk) found = nearTrack(pts, 150).filter(f => f.d <= 150); }
+    const date = String(d.start_date_local || a.start_date_local || "").slice(0, 10), tid = uid();
+    state.tracks = state.tracks || {};
+    state.tracks[tid] = { id: tid, name: d.name || a.name || "Sortie", date, link: stravaLink(a.id), pts: simplifyTrack(pts), photos, with: [], stats: trackStats(pts), stravaId: String(a.id) };
+    for (const f of found) ensureRec(f.p).visits.push(normVisit({ date, comment: "", link: stravaLink(a.id), track: tid }));
+    mutate();
+    rep.ok++; rep.photos += photos.length; rep.visits += found.length; if (withPeaks && !peaksOk) { rep.noPeaks++; log.append(el("div", {}, "« " + name + " » importée sans les sommets (carte de la zone indisponible pour le moment).")); }
+    await sleep(800);
+  }
+  bar.value = items.length;
+  line.textContent = (stop ? "Arrêté. " : limitDay ? "Limite du jour de Strava atteinte : relance demain, les sorties déjà importées ne seront pas reproposées. " : "Terminé ✔ ") + rep.ok + " sortie(s) importée(s), " + rep.visits + " visite(s), " + rep.photos + " photo(s)" + (rep.fail ? ", " + rep.fail + " en échec" : "") + (rep.noPeaks ? ", " + rep.noPeaks + " sans sommets" : "") + ".";
+  m.querySelector(".close").onclick = () => m.remove();
+  const stopBtn = [...m.querySelectorAll("button")].find(b => b.textContent === "Arrêter"); if (stopBtn) stopBtn.remove();
+  schedulePhotoUpload();
+}
 function openStrava() {
   if (!sb || !session) { toast("Connecte-toi d'abord à ton compte (bouton « Compte »)."); return; }
   if (!CFG.STRAVA_CLIENT_ID) { modal("Strava", el("p", {}, "L'import Strava n'est pas encore activé : il manque la configuration (identifiant de l'application Strava dans config.js).")); return; }
@@ -1844,6 +1907,7 @@ function openStrava() {
     const since = el("input", { type: "date", value: new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10) });
     body.append(el("p", {}, "Connecté à Strava", st.athlete ? " : " : "", st.athlete ? el("b", {}, st.athlete) : ""),
       el("label", {}, "Chercher les activités depuis le"), since,
+      el("p", {}, el("button", { class: "btn sec small", type: "button", onclick: () => { since.value = "2009-01-01"; } }, "Tout l'historique (depuis 2009)")),
       el("p", {}, el("button", { class: "btn", type: "button", onclick: async () => {
         if (!since.value) { toast("Choisis une date."); return; }
         toast("Lecture de Strava…", 15000);

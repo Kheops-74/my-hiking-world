@@ -123,7 +123,7 @@ async function handle(req: Request): Promise<Response> {
       const tok = await accessToken(uid);
       const after = Math.max(0, Math.floor(Number(b.after) || 0));
       const out: unknown[] = [];
-      for (let page = 1; page <= 5; page++) {
+      for (let page = 1; page <= 10; page++) {
         const a = await api(`/athlete/activities?after=${after}&per_page=100&page=${page}`, tok);
         for (const x of a) {
           out.push({
